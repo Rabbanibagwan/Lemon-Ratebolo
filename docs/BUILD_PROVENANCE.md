@@ -33,6 +33,8 @@ After EAS finishes, copy fields from the EAS JSON/`build:view` output into the t
 | Current recovery tip | — | — | not built yet | — | `7e4347d6a4efac8008348d8163bdaaf175bcb65a` | Includes individual driver Bluetooth fix + gate/CI |
 | OCR exact-match + staff/QR tip APK | Android | preview | `ec743a5d-70c3-4aa1-8f5d-b960c72bcead` | FINISHED | `8f5a085238c5d0040e715db3a4de33bd632ed80f` | OCR exact-only (33 PASS), staff driver print, vendor QR/bags/cut, Cash Book live API code |
 | Login OCR isolation APK | Android | preview | `cbd082ec-c3ea-4b67-bce0-57bdaef57475` | FINISHED | `1b9aea214bd776b2242f2d3ddabaa5b97bc0e73b` | Login no longer shows OCR timeout; authErrorMessage + 120s AUTH timeout |
+| Brand icon + circular loader APK | Android | preview | `5f161778-d17f-45ee-8ad8-566f3e27e94b` | FINISHED | `002ac5045bbf9900250539634d5c03b3724dd5d7` | Official logo + BrandLogo zoom; circular ActivityIndicator |
+| Restore stable APK (versionCode 5) | Android | preview | _(pending)_ | pending | _(restoration tip)_ | Restored from `002ac504` / prior APK `5f161778`; excludes defective Extra/Bag APK `806fbc19` |
 
 ## Preview provenance (fill per run)
 
@@ -50,16 +52,19 @@ After EAS finishes, copy fields from the EAS JSON/`build:view` output into the t
 
 | Field | Value |
 |---|---|
-| Branch | `cursor/permanent-feature-recovery-80c6` |
-| Full commit SHA | `1b9aea214bd776b2242f2d3ddabaa5b97bc0e73b` |
+| Branch | `cursor/restore-stable-apk-5f161778-80c6` |
+| Restored from commit | `002ac5045bbf9900250539634d5c03b3724dd5d7` |
+| Prior stable EAS ID | `5f161778-d17f-45ee-8ad8-566f3e27e94b` |
+| Full commit SHA | _(fill after restore commit)_ |
 | App version | 1.0.1 |
-| versionCode | 3 |
-| EAS build ID | `cbd082ec-c3ea-4b67-bce0-57bdaef57475` |
-| EAS URL | https://expo.dev/accounts/rabanibagawan/projects/lemon-ratebolo/builds/cbd082ec-c3ea-4b67-bce0-57bdaef57475 |
-| APK URL | https://expo.dev/artifacts/eas/Crfr9w0o-nF4p0Qs1csQvTTIvZPyyzfPHwTNMRnSnL4.apk |
-| Inventory revision SHA | `1b9aea2` |
-| Release gate | 17 PASS / 0 FAIL / 2 PHYSICAL |
+| versionCode | 5 |
+| EAS build ID | _(pending)_ |
+| EAS URL | _(pending)_ |
+| APK URL | _(pending)_ |
+| Inventory revision SHA | _(pending)_ |
+| Release gate | _(pending)_ |
 | Physical printer | PHYSICAL TEST REQUIRED |
+| Notes | Install-over defective versionCode 4; no production DB/backend rollback |
 
 ## iOS IPA provenance (fill per build)
 
