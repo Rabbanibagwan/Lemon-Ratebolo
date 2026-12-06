@@ -671,6 +671,19 @@ def test_runtime_404_cache_skips_model_on_next_candidates():
     assert models[0] == DEFAULT_FALLBACK_MODEL
 
 
+
+def test_gemini_location_failed_precondition_is_config_error():
+    c = classify_provider_error(
+        status_code=400,
+        body='{ "error": { "code": 400, "message": "User location is not supported for the API use.", "status": "FAILED_PRECONDITION" } }',
+        provider="gemini",
+        model="gemini-3.5-flash-lite",
+    )
+    assert c.error_class == OcrErrorClass.AUTH
+    assert "region" in c.message.lower() or "administrator" in c.message.lower()
+    assert c.retryable is False
+
+
 def test_high_demand_payload_message():
     c = classify_provider_error(
         status_code=503,
