@@ -278,6 +278,23 @@ def classify_provider_error(
             snippet,
         )
 
+    # Gemini geo / project restriction — not a bad crop; needs admin key/region fix.
+    if (
+        "user location is not supported" in low
+        or "failed_precondition" in low
+        and "location" in low
+    ):
+        return ClassifiedOcrError(
+            OcrErrorClass.AUTH,
+            status_code,
+            False,
+            None,
+            provider,
+            model,
+            "OCR service is unavailable from the server region. Please contact administrator.",
+            snippet,
+        )
+
     if status_code == 400 or "invalid argument" in low or "malformed" in low:
         return ClassifiedOcrError(
             OcrErrorClass.MALFORMED,
