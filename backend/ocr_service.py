@@ -670,11 +670,22 @@ FLAKY_CAPACITY_MODELS = frozenset(
 )
 
 # Current multimodal OCR chain (image-capable).
-# Primary stays gemini-2.5-flash. Fallback only currently supported models.
-# Shutdown models (gemini-2.0-flash / gemini-1.5-flash) are never included.
-DEFAULT_PRIMARY_MODEL = "gemini-2.5-flash"
+# As of 2026-12-01, gemini-2.5-flash is deprecated and auto-routes to
+# gemini-3.5-flash-lite with Gemini 3.x API rules (no temperature/top_p/top_k).
+# Prefer the proven extraction model explicitly; keep 2.5-flash-lite (still live)
+# and gemini-3.5-flash as backups. Shutdown 2.0/1.5 are never included.
+DEFAULT_PRIMARY_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_FALLBACK_MODEL = "gemini-2.5-flash-lite"
-DEFAULT_FALLBACK_MODEL_2 = "gemini-3.5-flash-lite"
+DEFAULT_FALLBACK_MODEL_2 = "gemini-3.5-flash"
+
+# Env / legacy strings that Google now routes or that break under 3.x config.
+# Always rewrite before calling generateContent so Render env overrides stay safe.
+DEPRECATED_GEMINI_OCR_ALIASES = {
+    "gemini-2.5-flash": "gemini-3.5-flash-lite",
+    "gemini-2.5-flash-001": "gemini-3.5-flash-lite",
+    "gemini-2.5-pro": "gemini-3.5-flash-lite",
+    "gemini-2.5-pro-001": "gemini-3.5-flash-lite",
+}
 
 _available_models_cache: Optional[Tuple[float, set]] = None
 _AVAILABLE_MODELS_TTL_SEC = 300.0
@@ -688,8 +699,21 @@ def mark_model_unavailable(model: Optional[str]) -> None:
         logger.warning("OCR_RUNTIME_UNAVAILABLE_CACHE add model=%s", model.strip())
 
 
+def _canonicalize_ocr_model(model: Optional[str]) -> str:
+    """Map deprecated/routed Gemini ids onto the current OCR-safe model string."""
+    name = (model or "").strip()
+    if not name:
+        return DEFAULT_PRIMARY_MODEL
+    aliased = DEPRECATED_GEMINI_OCR_ALIASES.get(name)
+    if aliased and aliased != name:
+        logger.info("OCR_REWRITE_DEPRECATED_MODEL from=%s to=%s", name, aliased)
+        return aliased
+    return name
+
+
 def primary_model() -> str:
     configured = (os.environ.get("GEMINI_OCR_MODEL") or DEFAULT_PRIMARY_MODEL).strip()
+    configured = _canonicalize_ocr_model(configured)
     if configured in OBSOLETE_GEMINI_MODELS:
         logger.warning("OCR_SKIP_OBSOLETE_PRIMARY model=%s → %s", configured, DEFAULT_PRIMARY_MODEL)
         return DEFAULT_PRIMARY_MODEL
@@ -701,6 +725,7 @@ def primary_model() -> str:
 
 def fallback_model() -> str:
     configured = (os.environ.get("GEMINI_OCR_FALLBACK_MODEL") or DEFAULT_FALLBACK_MODEL).strip()
+    configured = _canonicalize_ocr_model(configured)
     if configured in OBSOLETE_GEMINI_MODELS or configured in _runtime_unavailable_models:
         logger.warning("OCR_SKIP_OBSOLETE_FALLBACK model=%s → %s", configured, DEFAULT_FALLBACK_MODEL)
         return DEFAULT_FALLBACK_MODEL
@@ -709,6 +734,7 @@ def fallback_model() -> str:
 
 def fallback_model_2() -> str:
     configured = (os.environ.get("GEMINI_OCR_FALLBACK_MODEL_2") or DEFAULT_FALLBACK_MODEL_2).strip()
+    configured = _canonicalize_ocr_model(configured)
     if configured in OBSOLETE_GEMINI_MODELS or configured in _runtime_unavailable_models:
         logger.warning("OCR_SKIP_OBSOLETE_FALLBACK_2 model=%s → %s", configured, DEFAULT_FALLBACK_MODEL_2)
         return DEFAULT_FALLBACK_MODEL_2
@@ -792,8 +818,7 @@ def model_candidates(api_key: Optional[str] = None) -> List[str]:
         out.append(bad)
 
     # If configured primary was skipped (runtime 404 cache), keep remaining order.
-    # Do NOT demote gemini-2.5-* just because ListModels failed — primary stays 2.5-flash
-    # until a real 404 marks it unavailable.
+    # Deprecated gemini-2.5-flash aliases are rewritten in primary_model()/fallback_*.
 
     available = list_available_gemini_models(api_key) if api_key else None
     if available:
@@ -801,7 +826,8 @@ def model_candidates(api_key: Optional[str] = None) -> List[str]:
             if name in available:
                 return True
             # ListModels may return versioned ids (e.g. gemini-2.5-flash-001).
-            return any(a == name or a.startswith(name + "-") for a in available)
+            # Do NOT treat siblings like gemini-3.5-flash-lite as a match for gemini-3.5-flash.
+            return any(re.fullmatch(re.escape(name) + r"-\d+", a) for a in available)
 
         filtered = [m for m in out if _is_listed(m)]
         if filtered:
@@ -865,13 +891,21 @@ def call_gemini_vision(
 ) -> Tuple[str, str]:
     import requests as _requests
 
-    model = (model or primary_model()).strip()
+    model = _canonicalize_ocr_model(model or primary_model())
     hint_line = f"\nHint: {hint}" if hint else ""
     prompt = system_prompt + hint_line + "\nExtract all lots. JSON only."
     key = api_key.strip()
     auth_mode = "header" if key.startswith("AQ.") else "query"
     req_timeout = int(os.environ.get("OCR_GEMINI_TIMEOUT_SEC", "180"))
     base_url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    # Gemini 3.x: temperature/top_p/top_k are deprecated (ignored now; 400 later).
+    # Prefer thinkingLevel=minimal for high-volume Action Diary extraction.
+    generation_config: Dict[str, Any] = {
+        "responseMimeType": "application/json",
+        "maxOutputTokens": 4096,
+    }
+    if model.startswith("gemini-3"):
+        generation_config["thinkingConfig"] = {"thinkingLevel": "minimal"}
     payload = {
         "contents": [
             {
@@ -881,11 +915,7 @@ def call_gemini_vision(
                 ]
             }
         ],
-        "generationConfig": {
-            "temperature": 0.0,
-            "responseMimeType": "application/json",
-            "maxOutputTokens": 4096,
-        },
+        "generationConfig": generation_config,
     }
     url = f"{base_url}?key={key}" if auth_mode == "query" else base_url
     headers = {"Content-Type": "application/json"}

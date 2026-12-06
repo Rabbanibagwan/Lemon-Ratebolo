@@ -357,9 +357,26 @@ export default function OcrCapture() {
 
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+  /** Surface failure on-screen and via Alert so silent dismiss never hides the cause. */
+  const failOcr = (message: string, uiState: OcrJobUiState = "FAILED") => {
+    const msg = (message || "").trim() || "We could not extract the information from this image. Please try again.";
+    setJobState(uiState);
+    setError(msg);
+    // Keep selected image + hint; never navigate away on failure.
+    try {
+      Alert.alert("Extraction failed", msg);
+    } catch {
+      /* Alert may be unavailable on some hosts — on-screen error remains. */
+    }
+  };
+
   /** Primary path: extract lots from the diary photo via server OCR (queued + retries). */
   const runOcr = async () => {
-    if (!imageBase64 || inFlightRef.current) return;
+    if (inFlightRef.current) return;
+    if (!imageBase64 || imageBase64.length < 100) {
+      failOcr("Image data is missing or too small. Please re-crop or choose another photo.");
+      return;
+    }
     // Duplicate-submit guard: ignore rapid re-taps of the same image while results pending.
     const submitHash = `${imageBase64.length}:${imageBase64.slice(0, 64)}:${imageBase64.slice(-64)}`;
     if (processing && lastSubmitHashRef.current === submitHash) return;
@@ -384,10 +401,15 @@ export default function OcrCapture() {
     // exhausted provider attempts (avoids multiplying Gemini load under contention).
     const maxClientRetries = 1;
     let lastError: unknown = null;
+    let navigated = false;
 
     try {
       for (let attempt = 0; attempt <= maxClientRetries; attempt++) {
-        if (ac.signal.aborted) return;
+        if (ac.signal.aborted) {
+          // Never silently return — installed APK previously dismissed the loader with no message.
+          failOcr("Extraction was cancelled. Your photo is still selected — tap Extract to try again.");
+          return;
+        }
         setJobState(attempt === 0 ? "PROCESSING" : "RETRYING");
         if (__DEV__) console.log("[ocr] upload / request started", { attempt: attempt + 1 });
         try {
@@ -403,22 +425,29 @@ export default function OcrCapture() {
           if (__DEV__) console.log("[ocr] response received", { rows: resp.rows?.length, model: resp.model, warning: resp.warning });
           if (resp.warning === "NO_CLOUD_OCR_KEY") {
             setKeyConfigured(false);
-            setJobState("FAILED");
-            setError(OCR_CONFIG_MSG);
+            failOcr(OCR_CONFIG_MSG);
             return;
           }
           setKeyConfigured(true);
           if (!resp.rows?.length) {
-            setJobState("FAILED");
-            setError(resp.warning || "We could not extract the information from this image. Please try again.");
+            failOcr(resp.warning || "We could not extract the information from this image. Please try again.");
             return;
           }
           setJobState("SUCCESS");
           goToPreview(resp.rows, resp.model, resp.warning);
+          navigated = true;
           return;
         } catch (e: any) {
           lastError = e;
-          if ((e as ApiError)?.code === "ABORTED" && ac.signal.aborted) return;
+          // ABORTED must still show an error — never dismiss the loader into a blank scan screen.
+          if ((e as ApiError)?.code === "ABORTED") {
+            failOcr(
+              ac.signal.aborted
+                ? "Extraction was cancelled. Your photo is still selected — tap Extract to try again."
+                : "The OCR request was interrupted. Please try again.",
+            );
+            return;
+          }
           const classified = classifyOcrError(e);
           if (__DEV__) {
             const detail = e?.detail;
@@ -433,8 +462,7 @@ export default function OcrCapture() {
           // Do not client-retry when the server already walked the model/fallback chain.
           if (!classified.retryable || attempt >= maxClientRetries || serverAlreadyRetried || !transportOnly) {
             if (isGenuineOcrConfigError(e)) setKeyConfigured(false);
-            setJobState(classified.uiState);
-            setError(classified.message);
+            failOcr(classified.message, classified.uiState);
             return;
           }
           // Respect server retry_after when present
@@ -446,14 +474,22 @@ export default function OcrCapture() {
       }
       if (lastError) {
         const classified = classifyOcrError(lastError);
-        setJobState(classified.uiState);
-        setError(classified.message);
+        failOcr(classified.message, classified.uiState);
       }
+    } catch (e: any) {
+      // Catch goToPreview / unexpected throws so the loader never dies silently.
+      const classified = classifyOcrError(e);
+      failOcr(classified.message || e?.message || "Extraction failed unexpectedly. Please try again.");
     } finally {
       inFlightRef.current = false;
       abortRef.current = null;
-      setProcessing(false);
-      setJobState((s) => (s === "PROCESSING" || s === "UPLOADING" || s === "RETRYING" ? "IDLE" : s));
+      // Keep the overlay up through navigation commit; otherwise dismiss after fail/success settle.
+      if (!navigated) {
+        setProcessing(false);
+        setJobState((s) => (s === "PROCESSING" || s === "UPLOADING" || s === "RETRYING" ? "IDLE" : s));
+      } else {
+        setProcessing(false);
+      }
     }
   };
 
@@ -641,6 +677,11 @@ export default function OcrCapture() {
 
         {stage === "ready" && imageUri ? (
           <View style={styles.footer}>
+            {error && !processing ? (
+              <View style={[styles.errBox, { marginBottom: spacing.sm }]} testID="ocr-error-footer">
+                <Text style={styles.err}>{error}</Text>
+              </View>
+            ) : null}
             <Button
               label={processing ? "EXTRACTING…" : "EXTRACT FROM PHOTO"}
               onPress={runOcr}

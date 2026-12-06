@@ -595,9 +595,9 @@ def test_metrics_snapshot_includes_concurrency_gauges():
 
 
 def test_fallback_chain_defaults_intact():
-    assert DEFAULT_PRIMARY_MODEL == "gemini-2.5-flash"
+    assert DEFAULT_PRIMARY_MODEL == "gemini-3.5-flash-lite"
     assert DEFAULT_FALLBACK_MODEL == "gemini-2.5-flash-lite"
-    assert DEFAULT_FALLBACK_MODEL_2 == "gemini-3.5-flash-lite"
+    assert DEFAULT_FALLBACK_MODEL_2 == "gemini-3.5-flash"
     with patch.dict("os.environ", {}, clear=False):
         # Clear optional overrides if present for this assertion.
         env = {
@@ -612,6 +612,78 @@ def test_fallback_chain_defaults_intact():
     assert chain[0] == DEFAULT_PRIMARY_MODEL
     assert DEFAULT_FALLBACK_MODEL in chain
     assert DEFAULT_FALLBACK_MODEL_2 in chain
+
+
+def test_deprecated_25_flash_env_rewrites_to_35_flash_lite():
+    """Render may still set GEMINI_OCR_MODEL=gemini-2.5-flash — rewrite for Dec 2026 routing."""
+    with patch.dict(
+        "os.environ",
+        {
+            "GEMINI_OCR_MODEL": "gemini-2.5-flash",
+            "GEMINI_OCR_FALLBACK_MODEL": "gemini-2.5-flash-lite",
+            "GEMINI_OCR_FALLBACK_MODEL_2": "gemini-3.5-flash",
+        },
+        clear=False,
+    ):
+        from ocr_service import primary_model
+
+        assert primary_model() == "gemini-3.5-flash-lite"
+        with _patch_list_models(None):
+            models = model_candidates()
+    assert models[0] == "gemini-3.5-flash-lite"
+    assert "gemini-2.5-flash" not in models
+
+
+
+def test_call_gemini_vision_omits_temperature_and_sets_thinking_for_3x(monkeypatch):
+    """Gemini 3.x OCR payload must not send deprecated temperature; use thinkingLevel minimal."""
+    captured = {}
+
+    class FakeResp:
+        status_code = 200
+        text = "{}"
+        headers = {}
+
+        def json(self):
+            return {"candidates": [{"content": {"parts": [{"text": "{\"rows\":[]}"}]}}]}
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        captured["url"] = url
+        captured["json"] = json
+        return FakeResp()
+
+    monkeypatch.setenv("GEMINI_OCR_MODEL", "gemini-3.5-flash-lite")
+    with patch("requests.post", side_effect=fake_post):
+        text, model = call_gemini_vision("abc123", "image/jpeg", None, "test-key", "sys", model="gemini-3.5-flash-lite")
+    assert model == "gemini-3.5-flash-lite"
+    cfg = captured["json"]["generationConfig"]
+    assert "temperature" not in cfg
+    assert "top_p" not in cfg
+    assert "top_k" not in cfg
+    assert cfg.get("thinkingConfig", {}).get("thinkingLevel") == "minimal"
+    assert cfg.get("responseMimeType") == "application/json"
+    assert "rows" in text
+
+
+def test_call_gemini_vision_rewrites_deprecated_25_flash(monkeypatch):
+    captured = {}
+
+    class FakeResp:
+        status_code = 200
+        text = "{}"
+        headers = {}
+
+        def json(self):
+            return {"candidates": [{"content": {"parts": [{"text": "{\"rows\":[]}"}]}}]}
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        captured["url"] = url
+        return FakeResp()
+
+    with patch("requests.post", side_effect=fake_post):
+        _text, model = call_gemini_vision("abc123", "image/jpeg", None, "test-key", "sys", model="gemini-2.5-flash")
+    assert model == "gemini-3.5-flash-lite"
+    assert "/models/gemini-3.5-flash-lite:generateContent" in captured["url"]
 
 
 def test_call_gemini_vision_classifies_503(monkeypatch):
@@ -751,14 +823,14 @@ def test_high_demand_503_rotates_to_valid_fallback():
     assert all(m not in OBSOLETE_GEMINI_MODELS for m in calls)
 
 
-def test_model_candidates_current_chain_keeps_25_primary_without_list():
-    """Without ListModels, keep gemini-2.5-flash primary; never include obsolete models."""
+def test_model_candidates_current_chain_keeps_35_primary_without_list():
+    """Without ListModels, keep gemini-3.5-flash-lite primary; never include obsolete models."""
     with patch.dict(
         "os.environ",
         {
-            "GEMINI_OCR_MODEL": "gemini-2.5-flash",
+            "GEMINI_OCR_MODEL": "gemini-3.5-flash-lite",
             "GEMINI_OCR_FALLBACK_MODEL": "gemini-2.5-flash-lite",
-            "GEMINI_OCR_FALLBACK_MODEL_2": "gemini-3.5-flash-lite",
+            "GEMINI_OCR_FALLBACK_MODEL_2": "gemini-3.5-flash",
         },
         clear=False,
     ):
@@ -768,8 +840,8 @@ def test_model_candidates_current_chain_keeps_25_primary_without_list():
         assert obsolete not in models
     for obsolete in OBSOLETE_GEMINI_MODELS:
         assert obsolete not in models
-    assert models[0] == "gemini-2.5-flash"
-    assert models[:3] == ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite"]
+    assert models[0] == "gemini-3.5-flash-lite"
+    assert models[:3] == ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3.5-flash"]
 
 
 def test_model_candidates_skips_obsolete_env_fallback():
@@ -815,11 +887,11 @@ def test_model_candidates_filters_via_list_models():
 
 
 def test_runtime_404_cache_skips_model_on_next_candidates():
-    mark_model_unavailable("gemini-2.5-flash")
+    mark_model_unavailable(DEFAULT_PRIMARY_MODEL)
     with patch.dict(
         "os.environ",
         {
-            "GEMINI_OCR_MODEL": "gemini-2.5-flash",
+            "GEMINI_OCR_MODEL": DEFAULT_PRIMARY_MODEL,
             "GEMINI_OCR_FALLBACK_MODEL": DEFAULT_FALLBACK_MODEL,
             "GEMINI_OCR_FALLBACK_MODEL_2": DEFAULT_FALLBACK_MODEL_2,
         },
@@ -827,7 +899,7 @@ def test_runtime_404_cache_skips_model_on_next_candidates():
     ):
         with _patch_list_models(None):
             models = model_candidates()
-    assert "gemini-2.5-flash" not in models
+    assert DEFAULT_PRIMARY_MODEL not in models
     assert models[0] == DEFAULT_FALLBACK_MODEL
 
 
