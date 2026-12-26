@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { StyleSheet, Text, View, Pressable } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -17,9 +17,10 @@ export default function Signup() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const submittingRef = useRef(false);
 
   const onSubmit = async () => {
-    if (loading) return;
+    if (submittingRef.current) return;
     setError(null);
     if (!shopName.trim() || !username.trim() || !password) {
       setError("All fields are required");
@@ -33,6 +34,7 @@ export default function Signup() {
       setError("Username can only contain letters, numbers, _ . -");
       return;
     }
+    submittingRef.current = true;
     try {
       setLoading(true);
       await signup(shopName.trim(), username.trim(), password);
@@ -41,6 +43,7 @@ export default function Signup() {
       setError(authErrorMessage(e, "Signup failed"));
     } finally {
       setLoading(false);
+      submittingRef.current = false;
     }
   };
 

@@ -4,8 +4,11 @@ import {
   apiErrorMessage as _apiErrorMessage,
   authErrorMessage as _authErrorMessage,
   GENERIC_TIMEOUT_USER_MESSAGE,
+  isJsonContentType,
+  looksLikeUnsafeServerBody,
   OCR_TIMEOUT_USER_MESSAGE,
   USER_CONNECT_ERROR,
+  USER_UNEXPECTED_RESPONSE,
 } from "@/src/utils/api-errors";
 
 export const AUTH_TOKEN_KEY = "lm.auth.token";
@@ -15,6 +18,7 @@ export {
   GENERIC_TIMEOUT_USER_MESSAGE,
   OCR_TIMEOUT_USER_MESSAGE,
   USER_CONNECT_ERROR,
+  USER_UNEXPECTED_RESPONSE,
 } from "@/src/utils/api-errors";
 
 function stripSlash(url: string): string {
@@ -66,9 +70,13 @@ export function resolveBackendBase(): string {
 export type ApiError = {
   status: number;
   detail: string | Record<string, any>;
-  /** Transport-level classification when status === 0 */
-  code?: "NETWORK" | "TIMEOUT" | "ABORTED";
+  /** Transport-level classification when status === 0, or unexpected non-JSON bodies */
+  code?: "NETWORK" | "TIMEOUT" | "ABORTED" | "UNEXPECTED";
 };
+
+function unexpectedApiError(status: number): ApiError {
+  return { status, code: "UNEXPECTED", detail: USER_UNEXPECTED_RESPONSE };
+}
 
 export type RequestOptions = {
   auth?: boolean;
@@ -129,10 +137,28 @@ async function request<T>(path: string, init: RequestInit = {}, opts: RequestOpt
     if (external) external.removeEventListener("abort", onExternalAbort);
   }
   const text = await res.text();
-  const data = text ? safeJson(text) : null;
+  const contentType = res.headers.get("content-type");
+  const challenged = (res.headers.get("cf-mitigated") || "").toLowerCase() === "challenge";
+  // Never parse or surface HTML / Cloudflare challenge pages / other non-JSON bodies.
+  // If Content-Type is absent, still require a JSON body rather than treating raw text as a message.
+  const missingType = !(contentType || "").trim();
+  if (
+    challenged ||
+    looksLikeUnsafeServerBody(text) ||
+    (text && !missingType && !isJsonContentType(contentType))
+  ) {
+    throw unexpectedApiError(res.status);
+  }
+  let data: any = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw unexpectedApiError(res.status);
+    }
+  }
   if (!res.ok) {
     // Preserve structured error details (dict) as-is so callers can inspect e.detail.code, e.detail.message, etc.
-    // Falls back to text or a generic string when detail is not present.
     let detail: string | Record<string, any> = "Request failed";
     if (data && typeof data === "object") {
       if (data.detail !== undefined) {
@@ -140,16 +166,13 @@ async function request<T>(path: string, init: RequestInit = {}, opts: RequestOpt
       } else if (data.message !== undefined) {
         detail = data.message;
       }
-    } else if (text) {
-      detail = text;
+    }
+    if (typeof detail === "string" && looksLikeUnsafeServerBody(detail)) {
+      throw unexpectedApiError(res.status);
     }
     throw { status: res.status, detail } as ApiError;
   }
   return data as T;
-}
-
-function safeJson(t: string): any {
-  try { return JSON.parse(t); } catch { return t; }
 }
 
 export const apiErrorMessage = _apiErrorMessage;

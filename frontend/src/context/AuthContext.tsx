@@ -36,7 +36,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const err = e as ApiError | undefined;
           // Only invalidate the session on explicit auth rejection (401/403).
           // Network errors and timeouts (Render cold start) keep the cached session.
-          if (err?.status === 401 || err?.status === 403) {
+          // Challenge / HTML / unexpected bodies must not wipe a persisted session.
+          if (
+            (err?.status === 401 || err?.status === 403) &&
+            err?.code !== "UNEXPECTED"
+          ) {
             await storage.secureRemove(AUTH_TOKEN_KEY);
             await storage.removeItem(AUTH_SHOP_KEY);
             setSession(null);

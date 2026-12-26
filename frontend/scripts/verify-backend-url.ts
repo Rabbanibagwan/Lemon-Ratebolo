@@ -40,8 +40,10 @@ assert(
 
 const previewEnv = eas?.build?.preview?.env?.EXPO_PUBLIC_BACKEND_URL;
 const prodEnv = eas?.build?.production?.env?.EXPO_PUBLIC_BACKEND_URL;
+const iosEnv = eas?.build?.["ios-production"]?.env?.EXPO_PUBLIC_BACKEND_URL;
 assert(previewEnv === PROD, "eas.json preview EXPO_PUBLIC_BACKEND_URL is production");
 assert(prodEnv === PROD, "eas.json production EXPO_PUBLIC_BACKEND_URL is production");
+assert(iosEnv === PROD, "eas.json ios-production EXPO_PUBLIC_BACKEND_URL is production");
 
 assert(
   envExample.includes("EXPO_PUBLIC_BACKEND_URL") && envExample.includes(PROD),

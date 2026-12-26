@@ -31,7 +31,7 @@ console.log(`dirty=${porcelain.trim() ? "yes" : "no"}`);
 check("git SHA readable", /^[0-9a-f]{40}$/.test(sha));
 check(
   "on main or a Lemon Mandi release-gate branch",
-  /permanent-feature-recovery|permanent-feature-integration|integrate-cash-chart-upi|fix-ocr|capacity-ocr-cashbook-audit|entry-book-receiver-preview|cash-book-live-api|staff-driver-vendor-qr|ocr-exact-match-apk|fix-login-ocr-error|lemon-brand-icon-loader|restore-circular-loader|restore-stable-apk-5f161778|fix-preview-login-backend|fix-cash-book|fix-farmer-report-totals|^main$/.test(
+  /permanent-feature-recovery|permanent-feature-integration|integrate-cash-chart-upi|fix-ocr|capacity-ocr-cashbook-audit|entry-book-receiver-preview|cash-book-live-api|staff-driver-vendor-qr|ocr-exact-match-apk|fix-login-ocr-error|lemon-brand-icon-loader|restore-circular-loader|restore-stable-apk-5f161778|fix-preview-login-backend|fix-cash-book|fix-farmer-report-totals|ios-login-safe-api-errors|^main$/.test(
     branch,
   ) || branch === "HEAD",
 );
