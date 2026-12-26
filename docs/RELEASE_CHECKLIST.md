@@ -1,7 +1,7 @@
 # Lemon Mandi — Release Checklist
 
-**Authoritative branch (pre-merge):** `cursor/permanent-feature-recovery-80c6`  
-**After merge:** `main` becomes authoritative; always record the release SHA.
+**Authoritative branch:** `main`  
+Always record the release SHA. Previews, Android/iOS builds, backend deploys, and the Lemon Admin Panel must use a verified `main` commit that passed `npm run verify:release`.
 
 A clean Git tree alone does **not** prove features are present.  
 A successful EAS build alone does **not** prove features work.
@@ -16,11 +16,11 @@ npm run verify:release
 This runs all automated verifies and **fails the release** if any critical check fails.  
 Physical Bluetooth printer checks are labeled **PHYSICAL TEST REQUIRED** (not false PASS).
 
-CI: `.github/workflows/lemon-mandi-verify.yml` runs the same gate on PRs touching `frontend/` / docs (no secrets).
+CI: `.github/workflows/lemon-mandi-verify.yml` runs the same gate on PRs and on `main` pushes that touch frontend, backend, admin-panel, or docs (no secrets).
 
 ## Before every preview / APK / iOS build
 
-- [ ] On authoritative branch (`git branch --show-current`)
+- [ ] On `main` (`git branch --show-current` must print `main`)
 - [ ] Record full SHA: `git rev-parse HEAD`
 - [ ] Working tree documented: `git status --porcelain`
 - [ ] No RateCAD / Construction / unrelated diffs

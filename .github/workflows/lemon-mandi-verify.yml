@@ -5,18 +5,17 @@ on:
   pull_request:
     paths:
       - "frontend/**"
-      - "docs/FEATURE_INVENTORY.md"
-      - "docs/RELEASE_CHECKLIST.md"
-      - "docs/BUILD_PROVENANCE.md"
-      - "docs/RECOVERY_REPORT.md"
+      - "backend/**"
+      - "admin-panel/**"
+      - "docs/**"
       - ".github/workflows/lemon-mandi-verify.yml"
   push:
     branches:
       - main
-      - "cursor/permanent-feature-recovery-*"
-      - "cursor/integrate-cash-chart-upi-*"
     paths:
       - "frontend/**"
+      - "backend/**"
+      - "admin-panel/**"
       - "docs/**"
       - ".github/workflows/lemon-mandi-verify.yml"
 

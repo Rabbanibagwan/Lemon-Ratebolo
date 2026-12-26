@@ -1,8 +1,9 @@
 # Lemon Mandi — Build Provenance
 
-**Authoritative release branch (until merge to main):** `cursor/permanent-feature-recovery-80c6`  
+**Authoritative release branch:** `main`  
+**Single source of truth for previews, Android builds, iOS builds, backend deploy, and Lemon Admin Panel:** `main`  
 **Feature inventory revision:** see `docs/FEATURE_INVENTORY.md` (commit that last updated it)  
-**Release gate:** `cd frontend && npm run verify:release`
+**Release gate (mandatory before every preview/build/deploy):** `cd frontend && npm run verify:release`
 
 A successful EAS build does **not** prove features work.  
 A clean Git tree does **not** prove features are present.  
@@ -41,13 +42,13 @@ After EAS finishes, copy fields from the EAS JSON/`build:view` output into the t
 
 | Field | Value |
 |---|---|
-| Branch | `cursor/permanent-feature-recovery-80c6` |
-| Full commit SHA | `8f5a085238c5d0040e715db3a4de33bd632ed80f` |
-| Started at (UTC) | 2026-10-13 |
-| Preview URL | (prior Cloudflare tunnel; restart if needed) |
-| Inventory revision SHA | `8f5a085` |
-| `npm run verify:release` | 16 PASS / 0 FAIL / 2 PHYSICAL |
-| Notes | Backend `https://lemon-ratebolo.onrender.com` |
+| Branch | `main` |
+| Full commit SHA | `8576ea7c36f4d5e98f409bdf21e704e5401c7140` |
+| Started at (UTC) | 2026-12-26 |
+| Preview URL | https://sorted-areas-corner-core.trycloudflare.com |
+| Inventory revision SHA | `8576ea7` |
+| `npm run verify:release` | 20 PASS / 0 FAIL / 2 PHYSICAL |
+| Notes | Merged PR #72. Backend `https://lemon-ratebolo.onrender.com`. Future previews/builds must use verified `main`. |
 
 ## Android APK provenance (fill per build)
 

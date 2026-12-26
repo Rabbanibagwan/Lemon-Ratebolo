@@ -1,6 +1,6 @@
 # Lemon Mandi — Feature Inventory & Regression Checklist
 
-**Authoritative branch:** `cursor/permanent-feature-recovery-80c6`  
+**Authoritative branch:** `main` (permanent source of truth after PR #72)  
 **Inventory revision:** tip after capacity OCR/Cash Book audit merge (#58)  
 **Baseline umbrella:** `6333ed4` (`50e5fe9` + pako)  
 **Recovery tip includes:** individual-driver Bluetooth PRINT + PartyPicker keyboard + release gate/CI + OCR vendor exact-only (BB≠JBB) + OCR concurrency/observability + Cash Book local double-save guards  
@@ -55,7 +55,7 @@ OCR backend resilience/concurrency (mocked): **38 PASS**.
 | 20 | Merchant UPI QR upload + print | Shop upload PNG + bill preview + ESC/POS raster | staff-driver-vendor-qr | Yes | Yes | Missing on main | Present recovery | verify-merchant-upi + qr-upload | PASS | **PASS** / PHYSICAL QR scan |
 | 21 | 58/80/100 paper widths | Settings + encoders | thermal width PRs | Yes | Yes | — | — | multiple verifies | PASS | **PASS** |
 | 22 | Feed/cut + print buffer | cutAfterLastContent = qrClearanceFeed + GS V 0 after QR | staff-driver-vendor-qr | Yes | Yes | — | — | verify-merchant-qr-upload cut order | PASS | **PASS** / PHYSICAL |
-| 23 | Cash Book | Live API CREDIT/DEBIT day book; shop isolation; opening/closing balance; local import | cash-book-live-api | Yes | Yes | Missing on main until backend deploy | — | verify-cash-book-live + test_cash_book | PASS (unit); prod deploy required | **PASS** code / deploy pending |
+| 23 | Cash Book | Live API CREDIT/DEBIT day book; shop isolation; opening/closing balance; local import; stay on entry after save | cash-book-live-api + PR #72 | Yes | Yes | On main after PR #72 | — | verify-cash-book-live + test_cash_book | PASS | **PASS** |
 | 24 | Bag Balance | Balance UI | #19 lineage | Yes | Yes | — | — | — | — | **PASS** |
 | 25 | Bag Balance invoices | PDF/print invoice | #19/#23 | Yes | Yes | — | — | — | — | **PASS** |
 | 26 | GST / invoice details | GST split on invoice | #23 | Yes | Yes | — | — | — | — | **PASS** |
