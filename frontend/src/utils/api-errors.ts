@@ -6,11 +6,15 @@
 export type ApiErrorLike = {
   status?: number;
   detail?: string | Record<string, any>;
-  code?: "NETWORK" | "TIMEOUT" | "ABORTED";
+  code?: "NETWORK" | "TIMEOUT" | "ABORTED" | "UNEXPECTED";
 };
 
 export const USER_CONNECT_ERROR =
   "Unable to connect to server. Please check your internet connection or try again.";
+
+/** Unexpected HTML / challenge / non-JSON server body — never show raw response text. */
+export const USER_UNEXPECTED_RESPONSE =
+  "Unable to connect to the server. Please try again shortly.";
 
 /** Generic transport timeout — never OCR-specific (login must not show OCR copy). */
 export const GENERIC_TIMEOUT_USER_MESSAGE =
@@ -27,10 +31,37 @@ function detailText(err: ApiErrorLike | undefined): string {
   return "";
 }
 
+/** True when a body is HTML, JavaScript, or a Cloudflare browser challenge page. */
+export function looksLikeUnsafeServerBody(text: string): boolean {
+  const t = (text || "").trim();
+  if (!t) return false;
+  if (/<!doctype\s+html/i.test(t) || /<html[\s>]/i.test(t)) return true;
+  if (/challenges\.cloudflare\.com/i.test(t)) return true;
+  if (/enable javascript and cookies to continue/i.test(t)) return true;
+  if (/just a moment/i.test(t) && /cloudflare|challenge|cdn-cgi/i.test(t)) return true;
+  if (/<script[\s>]/i.test(t) && /<\/script>/i.test(t)) return true;
+  return false;
+}
+
+export function isJsonContentType(contentType: string | null | undefined): boolean {
+  const ct = (contentType || "").toLowerCase();
+  return ct.includes("application/json") || ct.includes("+json");
+}
+
+function safeUserText(text: string): string {
+  if (!text) return "";
+  if (looksLikeUnsafeServerBody(text)) return USER_UNEXPECTED_RESPONSE;
+  return text;
+}
+
 export function apiErrorMessage(e: unknown, fallback = "Request failed"): string {
   const err = e as ApiErrorLike | undefined;
   const status = typeof err?.status === "number" ? err.status : undefined;
-  const text = detailText(err);
+  const text = safeUserText(detailText(err));
+
+  if (err?.code === "UNEXPECTED") {
+    return USER_UNEXPECTED_RESPONSE;
+  }
 
   if (status === 0) {
     if (err?.code === "TIMEOUT") {
@@ -43,6 +74,7 @@ export function apiErrorMessage(e: unknown, fallback = "Request failed"): string
   }
 
   if (text) {
+    if (text === USER_UNEXPECTED_RESPONSE) return USER_UNEXPECTED_RESPONSE;
     if (typeof __DEV__ !== "undefined" && __DEV__ && status && status >= 400) {
       return `${fallback}: ${text} (${status})`;
     }
@@ -60,7 +92,11 @@ export function apiErrorMessage(e: unknown, fallback = "Request failed"): string
 export function authErrorMessage(e: unknown, fallback = "Login failed"): string {
   const err = e as ApiErrorLike | undefined;
   const status = typeof err?.status === "number" ? err.status : undefined;
-  const text = detailText(err);
+  const text = safeUserText(detailText(err));
+
+  if (err?.code === "UNEXPECTED" || text === USER_UNEXPECTED_RESPONSE) {
+    return USER_UNEXPECTED_RESPONSE;
+  }
 
   if (status === 0) {
     if (err?.code === "TIMEOUT") {

@@ -13,14 +13,14 @@ Do not mark PASS only because a button exists — verify the call path.
 
 | Metric | Count |
 |---|---|
-| Total features audited | **39** (adds OCR concurrency reliability + Cash Book local integrity) |
+| Total features audited | **40** (adds safe API/login error handling for HTML/challenge responses) |
 | Already correctly integrated on recovery tip (code PATH PASS) | **36** |
-| Newly fixed this revision (OCR semaphore-during-backoff + observability; Cash Book locks) | **2** |
+| Newly fixed this revision | **1** (safe API/login error handling: never display HTML/challenge bodies) |
 | Still MISSING | **0** |
 | PARTIAL | **1** (backend optional `upi_name` not on ShopProfile model) |
 | UNVERIFIED (needs human/device) | **2** (login visual; Drive backup E2E) + thermal **PHYSICAL TEST REQUIRED** |
 
-Automated gate: `npm run verify:release` → **16/16 automated PASS**, **2 PHYSICAL TEST REQUIRED**.  
+Automated gate: `npm run verify:release` → **20/20 automated PASS**, **2 PHYSICAL TEST REQUIRED**.  
 OCR party verify: **27 PASS** (farmer AAM≠AAMG + vendor BB≠JBB).  
 OCR backend resilience/concurrency (mocked): **38 PASS**.
 
@@ -66,6 +66,7 @@ OCR backend resilience/concurrency (mocked): **38 PASS**.
 | 31 | Global working date | App + admin | #40 | Yes | Yes | — | — | — | — | **PASS** |
 | 32 | Physical keyboard nav | Enter/arrows | #34 / 50e5fe9 | Yes | Yes | Missing on main | Present integrate | verify-physical-keyboard | PASS | **PASS** |
 | 33 | Login / Product by RateBolo | Login redesign + OCR error isolation + brand logo | lemon-brand-icon-loader | Yes | Yes | OCR timeout leaked onto login | Fixed + BrandLogo | verify-login-ocr-isolation + brand-icon-loader | PASS | **PASS** |
+| 33c | Safe API / login error handling | Never show raw HTML, JS, or Cloudflare challenge bodies; unexpected responses use a short connect message; keep invalid-credential copy | ios-login-safe-api-errors | Yes | Yes | TestFlight login dumped Cloudflare HTML | Client now rejects non-JSON / challenge bodies | verify-login-ocr-isolation | PASS | **PASS** (client hardening; Cloudflare edge policy is hosting-side) |
 | 33b | App icon + BrandLogo | Official logo icon; animated sign-in; circular ActivityIndicator restored | restore-circular-loader | Yes | Yes | LemonLoader on loaders | Loaders → RN spinner; keep icon + BrandLogo | verify-brand-icon-loader | PASS | **PASS** (native icon needs new APK) |
 | 34 | Search + reports | Search filters | main | Yes | Yes | — | — | — | — | **PASS** |
 | 35 | Backup / restore | Drive backup UI | backup.tsx | Yes | Yes | — | — | backend backup tests | — | **UNVERIFIED** E2E Drive |

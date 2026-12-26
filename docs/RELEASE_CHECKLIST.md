@@ -58,6 +58,7 @@ CI: `.github/workflows/lemon-mandi-verify.yml` runs the same gate on PRs and on 
 - SET DRIVER source gate
 - Physical keyboard helpers
 - PartyPicker keyboard sizing
+- Login / API errors never display raw HTML or Cloudflare challenge bodies
 - pako declared
 
 ## Preview start snippet
