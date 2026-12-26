@@ -11,6 +11,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.emergent.lemonauctionhub.n49a6j",
+      "buildNumber": "1",
       "infoPlist": {
         "NSCameraUsageDescription": "Scan Patti QR & Action Book pages",
         "NSPhotoLibraryUsageDescription": "Import Action Book photos for OCR"
