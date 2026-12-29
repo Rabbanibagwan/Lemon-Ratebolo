@@ -49,6 +49,7 @@ run "entry-book-receiver" npx --yes tsx scripts/verify-entry-book-receiver.ts
 run "physical-keyboard" npx --yes tsx scripts/verify-physical-keyboard.ts
 run "party-picker-keyboard" npx --yes tsx scripts/verify-party-picker-keyboard.ts
 run "set-driver-nav" node scripts/verify-set-driver-nav.js
+run "date-dashboard" npx --yes tsx scripts/verify-date-dashboard.ts
 
 echo ""
 echo "======== PHYSICAL TESTS ========"

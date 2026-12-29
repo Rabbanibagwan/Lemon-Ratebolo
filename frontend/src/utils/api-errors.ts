@@ -126,3 +126,38 @@ export function authErrorMessage(e: unknown, fallback = "Login failed"): string 
   }
   return fallback;
 }
+
+/** Parse an HTTP Retry-After header (delta seconds or HTTP date) into milliseconds. */
+export function parseRetryAfterMs(value: string | null | undefined, nowMs: number = Date.now()): number | null {
+  const raw = (value || "").trim();
+  if (!raw) return null;
+  if (/^\d+(\.\d+)?$/.test(raw)) return Math.round(Number(raw) * 1000);
+  const at = Date.parse(raw);
+  if (Number.isNaN(at)) return null;
+  return Math.max(0, at - nowMs);
+}
+
+export const MAX_RETRY_AFTER_MS = 10_000;
+export const DEFAULT_RATE_LIMIT_DELAY_MS = 2_000;
+export const DEFAULT_READ_RETRY_DELAY_MS = 400;
+
+/**
+ * Delay before the single safe-read retry, or null when the read must not be retried.
+ * 429 honors Retry-After; a wait longer than MAX_RETRY_AFTER_MS is surfaced instead of retried early.
+ */
+export function readRetryDelayMs(
+  err: ApiErrorLike & { retryAfterMs?: number | null; challenged?: boolean },
+): number | null {
+  if (err.code === "ABORTED" || err.code === "TIMEOUT" || err.challenged) return null;
+  if (err.status === 429) {
+    const wait = err.retryAfterMs ?? DEFAULT_RATE_LIMIT_DELAY_MS;
+    return wait > MAX_RETRY_AFTER_MS ? null : Math.max(wait, DEFAULT_READ_RETRY_DELAY_MS);
+  }
+  if (err.status === 502 || err.status === 503 || err.status === 504) {
+    const wait = err.retryAfterMs ?? DEFAULT_READ_RETRY_DELAY_MS;
+    return wait > MAX_RETRY_AFTER_MS ? null : Math.max(wait, DEFAULT_READ_RETRY_DELAY_MS);
+  }
+  if (err.code === "NETWORK") return DEFAULT_READ_RETRY_DELAY_MS;
+  if (err.code === "UNEXPECTED" && (err.status ?? 0) >= 500) return DEFAULT_READ_RETRY_DELAY_MS;
+  return null;
+}

@@ -50,6 +50,8 @@ export default function NewVendorBill() {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  /** Once the user has started this unsaved bill, do not rewrite its date on midnight rollover. */
+  const billDateLockedRef = useRef(false);
   const bagsRefs = useRef<Record<string, TextInput | null>>({});
   const rateRefs = useRef<Record<string, TextInput | null>>({});
   const lineEnterGate = useRef(createEnterGate()).current;
@@ -100,10 +102,15 @@ export default function NewVendorBill() {
     })();
   }, [isEdit, editId, vendor_id]);
 
-  // Keep new bills on the global working date when Dashboard/Auction changes it.
+  // Keep unused new bills on the global working date. Lock once editing has started.
   useEffect(() => {
-    if (!isEdit) setDate(workingDateISO);
-  }, [workingDateISO, isEdit]);
+    if (isEdit || billDateLockedRef.current) return;
+    if (vendor || lines.length) {
+      billDateLockedRef.current = true;
+      return;
+    }
+    setDate(workingDateISO);
+  }, [workingDateISO, isEdit, vendor, lines.length]);
 
   const loadUnbilled = useCallback(async (v: Vendor, iso: string, quiet = false) => {
     try {
@@ -124,9 +131,10 @@ export default function NewVendorBill() {
   }, []);
 
   useEffect(() => {
-    if (isEdit || !vendor) return;
-    void loadUnbilled(vendor, workingDateISO, true);
-  }, [isEdit, vendor, workingDateISO, loadUnbilled]);
+    if (isEdit || !vendor || !date) return;
+    // Use the bill's own date so midnight working-date rollover cannot rewrite an in-progress bill.
+    void loadUnbilled(vendor, date, true);
+  }, [isEdit, vendor, date, loadUnbilled]);
 
   const addLine = useCallback(() => {
     setLines((xs) => [...xs, { key: newKey(), lot_id: null, lot_no: "", farmer_name: "", bags: "", auction_rate: "", vendor_rate: "" }]);
@@ -260,6 +268,7 @@ export default function NewVendorBill() {
                 setShowDatePicker(false);
                 if (!d) return;
                 const iso = toISODate(d);
+                billDateLockedRef.current = true;
                 setDate(iso);
                 setWorkingDate(d);
               }}

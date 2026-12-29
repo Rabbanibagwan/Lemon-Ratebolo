@@ -9,6 +9,8 @@ import {
   OCR_TIMEOUT_USER_MESSAGE,
   USER_CONNECT_ERROR,
   USER_UNEXPECTED_RESPONSE,
+  parseRetryAfterMs,
+  readRetryDelayMs,
 } from "@/src/utils/api-errors";
 
 export const AUTH_TOKEN_KEY = "lm.auth.token";
@@ -72,6 +74,8 @@ export type ApiError = {
   detail: string | Record<string, any>;
   /** Transport-level classification when status === 0, or unexpected non-JSON bodies */
   code?: "NETWORK" | "TIMEOUT" | "ABORTED" | "UNEXPECTED";
+  retryAfterMs?: number | null;
+  challenged?: boolean;
 };
 
 function unexpectedApiError(status: number): ApiError {
@@ -88,9 +92,30 @@ export type RequestOptions = {
    */
   timeoutDetail?: string;
   signal?: AbortSignal;
+  /** Safe GET retry count. Default 0. Dashboard uses 1. Never used for writes. */
+  retries?: number;
 };
 
 async function request<T>(path: string, init: RequestInit = {}, opts: RequestOptions = {}): Promise<T> {
+  // Only idempotent reads may be retried; writes are always sent once.
+  const retries = (init.method || "GET") === "GET" ? Math.max(0, Math.min(opts.retries ?? 0, 1)) : 0;
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await requestOnce<T>(path, init, opts);
+    } catch (e) {
+      lastErr = e;
+      const delay = readRetryDelayMs(e as ApiError);
+      if (attempt >= retries || delay === null) throw e;
+      if (opts.signal?.aborted) throw e;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      if (opts.signal?.aborted) throw e;
+    }
+  }
+  throw lastErr;
+}
+
+async function requestOnce<T>(path: string, init: RequestInit = {}, opts: RequestOptions = {}): Promise<T> {
   const auth = opts.auth !== false;
   const headers = new Headers(init.headers);
   headers.set("Content-Type", "application/json");
@@ -139,6 +164,7 @@ async function request<T>(path: string, init: RequestInit = {}, opts: RequestOpt
   const text = await res.text();
   const contentType = res.headers.get("content-type");
   const challenged = (res.headers.get("cf-mitigated") || "").toLowerCase() === "challenge";
+  const retryAfterMs = parseRetryAfterMs(res.headers.get("retry-after"));
   // Never parse or surface HTML / Cloudflare challenge pages / other non-JSON bodies.
   // If Content-Type is absent, still require a JSON body rather than treating raw text as a message.
   const missingType = !(contentType || "").trim();
@@ -147,14 +173,14 @@ async function request<T>(path: string, init: RequestInit = {}, opts: RequestOpt
     looksLikeUnsafeServerBody(text) ||
     (text && !missingType && !isJsonContentType(contentType))
   ) {
-    throw unexpectedApiError(res.status);
+    throw { ...unexpectedApiError(res.status), retryAfterMs, challenged } as ApiError;
   }
   let data: any = null;
   if (text) {
     try {
       data = JSON.parse(text);
     } catch {
-      throw unexpectedApiError(res.status);
+      throw { ...unexpectedApiError(res.status), retryAfterMs, challenged } as ApiError;
     }
   }
   if (!res.ok) {
@@ -168,9 +194,9 @@ async function request<T>(path: string, init: RequestInit = {}, opts: RequestOpt
       }
     }
     if (typeof detail === "string" && looksLikeUnsafeServerBody(detail)) {
-      throw unexpectedApiError(res.status);
+      throw { ...unexpectedApiError(res.status), retryAfterMs, challenged } as ApiError;
     }
-    throw { status: res.status, detail } as ApiError;
+    throw { status: res.status, detail, retryAfterMs } as ApiError;
   }
   return data as T;
 }
@@ -190,7 +216,7 @@ export const OCR_API_TIMEOUT_MS = 360_000;
 
 export const api = {
   get: <T>(p: string, opts?: RequestOptions) =>
-    request<T>(p, { method: "GET" }, { timeoutMs: DEFAULT_API_TIMEOUT_MS, ...opts }),
+    request<T>(p, { method: "GET" }, { timeoutMs: DEFAULT_API_TIMEOUT_MS, retries: 1, ...opts }),
   post: <T>(p: string, body: any, authOrOpts: boolean | RequestOptions = true) => {
     const opts: RequestOptions =
       typeof authOrOpts === "boolean"
