@@ -23,6 +23,13 @@ export async function clearAccountLocalData(): Promise<void> {
   await storage.secureRemove(AUTH_TOKEN_KEY);
   await storage.removeItem(AUTH_SHOP_KEY);
   await storage.removeItem(WORKING_DATE_KEY);
+  try {
+    const keys = await AsyncStorage.getAllKeys();
+    const dashKeys = keys.filter((k) => k.startsWith("lm.dashboard.cache."));
+    if (dashKeys.length) await AsyncStorage.multiRemove(dashKeys);
+  } catch {
+    /* ignore */
+  }
   await clearGoogleSession();
   for (const k of PRINTER_KEYS) {
     try {

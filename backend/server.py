@@ -3,6 +3,7 @@
 Adds Auction Day workflow (drivers + action book with multi-vendor lots),
 QR-token based Patti receiver update, and staff/counter accounts.
 """
+import asyncio
 import os
 import re
 import uuid
@@ -15,7 +16,7 @@ from pathlib import Path
 import certifi
 import jwt
 from dotenv import load_dotenv
-from fastapi import FastAPI, APIRouter, Depends, HTTPException, status, Query
+from fastapi import FastAPI, APIRouter, Depends, HTTPException, Response, status, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordBearer
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -187,7 +188,8 @@ _IST = timezone(timedelta(hours=5, minutes=30))
 
 
 def _today_str() -> str:
-    return utc_now().strftime("%Y-%m-%d")
+    """Lemon Mandi business day is Asia/Kolkata, not UTC."""
+    return _ist_date_str()
 
 
 def _ist_date_str(when: Optional[datetime] = None) -> str:
@@ -604,7 +606,10 @@ cash_book_mod.attach_cash_book(api, db=db, current_user=current_user, owner_only
 
 # ---------- Auth routes ----------
 @api.get("/")
-async def root():
+async def root(response: Response):
+    commit = os.environ.get("RENDER_GIT_COMMIT")
+    if commit:
+        response.headers["X-App-Commit"] = commit
     return {"service": "Lemon Mandi Billing", "ok": True, "version": 2}
 
 
@@ -2439,11 +2444,16 @@ async def _dashboard_patti_agg(shop_id: str, day: str) -> dict:
 
 @api.get("/dashboard", response_model=DashboardOut)
 async def dashboard(user=Depends(current_user), date: Optional[str] = None):
-    day = date or _today_str()
-    row = await _dashboard_patti_agg(user["shop_id"], day)
-    lots_today = await db.lots.count_documents({"shop_id": user["shop_id"], "date": day})
-    total_farmers = await db.farmers.count_documents({"shop_id": user["shop_id"]})
-    total_vendors = await db.vendors.count_documents({"shop_id": user["shop_id"]})
+    if date and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date.strip()):
+        raise HTTPException(400, "date must be YYYY-MM-DD")
+    day = (date.strip() if date else None) or _today_str()
+    shop_id = user["shop_id"]
+    row, lots_today, total_farmers, total_vendors = await asyncio.gather(
+        _dashboard_patti_agg(shop_id, day),
+        db.lots.count_documents({"shop_id": shop_id, "date": day}),
+        db.farmers.count_documents({"shop_id": shop_id}),
+        db.vendors.count_documents({"shop_id": shop_id}),
+    )
     return DashboardOut(
         today_pattis=int(row["pattis"]), today_bags=int(row["bags"]),
         today_farmer_payout=_round2(float(row["payout"])),

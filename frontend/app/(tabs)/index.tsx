@@ -1,14 +1,24 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
-import { api, BagWallet, Dashboard } from "@/src/api";
+import { api, apiErrorMessage, BagWallet, Dashboard, USER_UNEXPECTED_RESPONSE } from "@/src/api";
 import { useAuth } from "@/src/context/AuthContext";
 import { useWorkingDate } from "@/src/context/WorkingDateContext";
+import { storage } from "@/src/utils/storage";
+import { dashboardCacheKey, isDashboardPayload } from "@/src/utils/dashboard-data";
 import { colors, font, money, spacing } from "@/src/theme";
 import { DatePickerModal } from "@/src/components/DatePickerModal";
+
+type DashboardCache = {
+  shop_id: string;
+  date: string;
+  data: Dashboard;
+  wallet: BagWallet | null;
+  fetchedAt: string;
+};
 
 export default function Home() {
   const { session } = useAuth();
@@ -16,44 +26,164 @@ export default function Home() {
   const { workingDate, workingDateISO, displayDate, isWorkingToday, setWorkingDate } = useWorkingDate();
   const [data, setData] = useState<Dashboard | null>(null);
   const [wallet, setWallet] = useState<BagWallet | null>(null);
+  const [partyCounts, setPartyCounts] = useState<{ farmers: number; vendors: number } | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [stale, setStale] = useState(false);
+  const [dataDate, setDataDate] = useState<string | null>(null);
   const [showPicker, setShowPicker] = useState(false);
+  const loadGen = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const dataDateRef = useRef<string | null>(null);
+  const walletRef = useRef<BagWallet | null>(null);
   const isOwner = session?.role === "owner";
   const bagBalanceOn = !!wallet && wallet.purchase_enabled !== false;
+  const shopId = session?.shop_id || "";
+
+  useEffect(() => {
+    dataDateRef.current = dataDate;
+  }, [dataDate]);
+
+  useEffect(() => {
+    walletRef.current = wallet;
+  }, [wallet]);
+
+  useEffect(() => {
+    if (dataDateRef.current && dataDateRef.current !== workingDateISO) {
+      setData(null);
+      setDataDate(null);
+      dataDateRef.current = null;
+      setStale(false);
+    }
+  }, [workingDateISO]);
+
+  useEffect(() => {
+    // Never keep another shop's in-memory dashboard figures.
+    setData(null);
+    setWallet(null);
+    walletRef.current = null;
+    setPartyCounts(null);
+    setDataDate(null);
+    dataDateRef.current = null;
+    setLoadError(null);
+    setStale(false);
+  }, [shopId]);
+
+  const applyCache = useCallback(async (day: string, gen: number) => {
+    if (!shopId) return false;
+    const raw = await storage.getItem<string>(dashboardCacheKey(shopId), "");
+    if (!raw || gen !== loadGen.current) return false;
+    let cached: DashboardCache | null = null;
+    try {
+      cached = JSON.parse(raw) as DashboardCache;
+    } catch {
+      return false;
+    }
+    if (!cached || cached.shop_id !== shopId || !isDashboardPayload(cached.data)) return false;
+    setPartyCounts({
+      farmers: cached.data.total_farmers,
+      vendors: cached.data.total_vendors,
+    });
+    if (cached.date === day) {
+      setData(cached.data);
+      setWallet(isOwner ? cached.wallet : null);
+      walletRef.current = isOwner ? cached.wallet : null;
+      setDataDate(cached.date);
+      dataDateRef.current = cached.date;
+      setStale(true);
+      return true;
+    }
+    // Different date: keep shop-wide farmer/vendor counts, do not reuse another day's totals.
+    if (dataDateRef.current !== day) {
+      setData(null);
+      setDataDate(null);
+      dataDateRef.current = null;
+    }
+    return false;
+  }, [shopId, isOwner]);
 
   const load = useCallback(async (iso?: string) => {
     const day = iso || workingDateISO;
+    const gen = ++loadGen.current;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     try {
       setLoading(true);
-      const d = await api.get<Dashboard>(`/dashboard?date=${day}`);
-      setData(d);
-      if (session?.role === "owner") {
-        try {
-          setWallet(await api.get<BagWallet>("/billing/wallet"));
-        } catch {
-          setWallet(null);
-        }
-      } else {
-        setWallet(null);
+      setLoadError(null);
+      await applyCache(day, gen);
+      if (gen !== loadGen.current) return;
+      const dashReq = api.get<unknown>(`/dashboard?date=${day}`, {
+        signal: controller.signal,
+        timeoutMs: 60_000,
+      });
+      const walletReq = session?.role === "owner"
+        ? api.get<BagWallet>("/billing/wallet", { signal: controller.signal, timeoutMs: 60_000 })
+            .then((w) => ({ ok: true as const, wallet: w }))
+            .catch(() => ({ ok: false as const, wallet: null }))
+        : Promise.resolve({ ok: true as const, wallet: null });
+      const [raw, walletResult] = await Promise.all([dashReq, walletReq]);
+      if (gen !== loadGen.current) return;
+      if (!isDashboardPayload(raw)) {
+        throw { status: 0, code: "UNEXPECTED", detail: USER_UNEXPECTED_RESPONSE };
       }
-    } catch {
-      // silent
+      const d = raw;
+      setData(d);
+      setPartyCounts({ farmers: d.total_farmers, vendors: d.total_vendors });
+      const nextWallet = session?.role === "owner"
+        ? (walletResult.ok ? walletResult.wallet : walletRef.current)
+        : null;
+      setWallet(nextWallet);
+      walletRef.current = nextWallet;
+      setDataDate(day);
+      dataDateRef.current = day;
+      setStale(false);
+      if (shopId) {
+        void storage.setItem(dashboardCacheKey(shopId), JSON.stringify({
+          shop_id: shopId,
+          date: day,
+          data: d,
+          wallet: nextWallet,
+          fetchedAt: new Date().toISOString(),
+        } satisfies DashboardCache));
+      }
+    } catch (e: any) {
+      if (gen !== loadGen.current) return;
+      if (e?.code === "ABORTED") return;
+      setLoadError(apiErrorMessage(e, "Unable to load dashboard"));
+      if ((e?.status === 401 || e?.status === 403) && e?.code !== "UNEXPECTED") {
+        // A rejected session must not keep showing cached figures.
+        setData(null);
+        setWallet(null);
+        walletRef.current = null;
+        setPartyCounts(null);
+        setDataDate(null);
+        dataDateRef.current = null;
+        setStale(false);
+        if (shopId) void storage.removeItem(dashboardCacheKey(shopId));
+        return;
+      }
+      setStale(true);
+      if (dataDateRef.current !== day) {
+        setData(null);
+      }
     } finally {
-      setLoading(false);
+      if (gen === loadGen.current) setLoading(false);
     }
-  }, [workingDateISO, session?.role]);
+  }, [workingDateISO, session?.role, shopId, applyCache]);
 
-  useFocusEffect(useCallback(() => { load(); }, [load]));
+  useFocusEffect(useCallback(() => {
+    if (shopId) load();
+    return () => {
+      loadGen.current += 1;
+      abortRef.current?.abort();
+      setLoading(false);
+    };
+  }, [load, shopId]));
 
   const onApplyDate = (d: Date | null) => {
     setShowPicker(false);
-    if (d) {
-      setWorkingDate(d);
-      const yyyy = d.getFullYear();
-      const mm = String(d.getMonth() + 1).padStart(2, "0");
-      const dd = String(d.getDate()).padStart(2, "0");
-      load(`${yyyy}-${mm}-${dd}`);
-    }
+    if (d) setWorkingDate(d);
   };
 
   return (
@@ -91,18 +221,29 @@ export default function Home() {
         showsVerticalScrollIndicator={false}
       >
         <Text style={styles.sectionLabel}>{isWorkingToday ? "Today · Snapshot" : `${displayDate} · Snapshot`}</Text>
+        {loading && !data ? (
+          <Text style={styles.loadNote} testID="dashboard-loading">Loading figures…</Text>
+        ) : null}
+        {loadError ? (
+          <Text style={styles.loadNote} testID="dashboard-load-error">{loadError}</Text>
+        ) : null}
+        {stale && data && dataDate === workingDateISO ? (
+          <Text style={styles.loadNote} testID="dashboard-stale">
+            Showing last loaded figures for {dataDate}. Pull to refresh.
+          </Text>
+        ) : null}
 
         <View style={styles.kpiGrid}>
           {isOwner ? (
             <>
-              <KPI big label="Farmer Payout" value={money(data?.today_farmer_payout || 0)} accent testID="kpi-payout" />
-              <KPI label="Gross" value={money(data?.today_gross || 0)} testID="kpi-gross" />
+              <KPI big label="Farmer Payout" value={kpiMoney(data?.today_farmer_payout, !!data)} accent testID="kpi-payout" />
+              <KPI label="Gross" value={kpiMoney(data?.today_gross, !!data)} testID="kpi-gross" />
             </>
           ) : null}
-          <KPI label="Pattis" value={String(data?.today_pattis ?? 0)} testID="kpi-pattis" />
-          <KPI label="Lots" value={String(data?.today_lots ?? 0)} testID="kpi-lots" />
-          <KPI label="Bags" value={String(data?.today_bags ?? 0)} testID="kpi-bags" />
-          <KPI label="Pending" value={String(data?.today_pending ?? 0)} accent={(data?.today_pending ?? 0) > 0} testID="kpi-pending" />
+          <KPI label="Pattis" value={kpiCount(data?.today_pattis, !!data)} testID="kpi-pattis" />
+          <KPI label="Lots" value={kpiCount(data?.today_lots, !!data)} testID="kpi-lots" />
+          <KPI label="Bags" value={kpiCount(data?.today_bags, !!data)} testID="kpi-bags" />
+          <KPI label="Pending" value={kpiCount(data?.today_pending, !!data)} accent={!!data && (data.today_pending ?? 0) > 0} testID="kpi-pending" />
         </View>
 
         {/* Free Bags claim stays available even when Admin disables bag purchase. */}
@@ -152,15 +293,15 @@ export default function Home() {
           <>
             <Text style={[styles.sectionLabel, { marginTop: spacing.xl }]}>Shop</Text>
             <View style={styles.kpiGrid}>
-              <KPI label="Farmers" value={String(data?.total_farmers ?? 0)} onPress={() => router.push("/(tabs)/directory")} testID="kpi-farmers" />
-              <KPI label="Vendors" value={String(data?.total_vendors ?? 0)} onPress={() => router.push("/vendors")} testID="kpi-vendors" />
+              <KPI label="Farmers" value={kpiCount(partyCounts?.farmers ?? data?.total_farmers, !!(partyCounts || data))} onPress={() => router.push("/(tabs)/directory")} testID="kpi-farmers" />
+              <KPI label="Vendors" value={kpiCount(partyCounts?.vendors ?? data?.total_vendors, !!(partyCounts || data))} onPress={() => router.push("/vendors")} testID="kpi-vendors" />
             </View>
           </>
         ) : (
           <>
             <Text style={[styles.sectionLabel, { marginTop: spacing.xl }]}>Vendors</Text>
             <View style={styles.kpiGrid}>
-              <KPI label="Vendors" value={String(data?.total_vendors ?? 0)} onPress={() => router.push("/vendors")} testID="kpi-vendors" />
+              <KPI label="Vendors" value={kpiCount(partyCounts?.vendors ?? data?.total_vendors, !!(partyCounts || data))} onPress={() => router.push("/vendors")} testID="kpi-vendors" />
             </View>
           </>
         )}
@@ -230,6 +371,16 @@ export default function Home() {
   );
 }
 
+function kpiCount(value: number | undefined, ready: boolean): string {
+  if (!ready || value === undefined || value === null) return "—";
+  return String(value);
+}
+
+function kpiMoney(value: number | undefined, ready: boolean): string {
+  if (!ready || value === undefined || value === null) return "—";
+  return money(value);
+}
+
 function KPI({ label, value, big, accent, onPress, testID }: { label: string; value: string; big?: boolean; accent?: boolean; onPress?: () => void; testID?: string }) {
   const C: any = onPress ? Pressable : View;
   return (
@@ -268,6 +419,7 @@ const styles = StyleSheet.create({
   dateLabel: { fontSize: 9, fontFamily: font.display, letterSpacing: 1, color: colors.muted, fontWeight: "800" },
   dateValue: { fontSize: 13, fontFamily: font.mono, color: colors.onSurface, fontWeight: "700" },
   sectionLabel: { fontSize: 11, letterSpacing: 2, color: colors.muted, textTransform: "uppercase", marginBottom: spacing.sm, fontFamily: font.display, fontWeight: "800" },
+  loadNote: { fontSize: 12, color: colors.muted, fontFamily: font.display, marginBottom: spacing.sm, fontWeight: "600" },
   kpiGrid: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   kpi: {
     flexBasis: "48%", flexGrow: 1, borderWidth: 2, borderColor: colors.borderStrong,

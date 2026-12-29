@@ -45,6 +45,8 @@ export default function AddLot() {
   const { session } = useAuth();
   const isOwner = session?.role === "owner";
   const { workingDateISO, displayDate } = useWorkingDate();
+  /** Pin the auction day for this unsaved/edit session so midnight rollover cannot change it. */
+  const pinnedDateISO = useRef(workingDateISO).current;
 
   const [day, setDay] = useState<AuctionDay | null>(null);
   const [farmers, setFarmers] = useState<Farmer[]>([]);
@@ -102,7 +104,7 @@ export default function AddLot() {
       try {
         const [f, v] = await Promise.all([api.get<Farmer[]>("/farmers"), api.get<Vendor[]>("/vendors")]);
         setFarmers(f); setVendors(v);
-        const d = await api.get<AuctionDay>(`/auction-days/today?date=${workingDateISO}`);
+        const d = await api.get<AuctionDay>(`/auction-days/today?date=${pinnedDateISO}`);
         setDay(d);
         if (isEdit) {
           const l = await api.get<Lot>(`/lots?auction_day_id=${d.id}`).then((xs: any) => (xs as Lot[]).find((x) => x.id === id) || null);
@@ -134,7 +136,7 @@ export default function AddLot() {
         // silent
       }
     })();
-  }, [id, isEdit, dayId, workingDateISO]);
+  }, [id, isEdit, dayId, pinnedDateISO]);
 
   // Auto-fill lot Bhada from driver once (circled/lot amount — NOT × bags)
   useEffect(() => {
