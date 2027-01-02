@@ -37,7 +37,8 @@ import {
   vendorTotals,
 } from "@/src/utils/reports-export";
 import { buildAuditLogPdfBytes, buildFarmerDetailsPdfBytes, buildVendorDetailsPdfBytes } from "@/src/utils/report-pdf";
-import { api, AuctionDay, Patti, PattiAuditLogEntry, Settings, ShopProfile, VendorBill } from "@/src/api";
+import { api, apiErrorMessage, AuctionDay, Patti, PattiAuditLogEntry, Settings, ShopProfile, VendorBill } from "@/src/api";
+import { useShopLiveRefresh } from "@/src/hooks/use-shop-live-refresh";
 import { useAuth } from "@/src/context/AuthContext";
 import { useWorkingDate } from "@/src/context/WorkingDateContext";
 import { canUserExportReport } from "@/src/utils/patti-print";
@@ -104,6 +105,7 @@ export default function Reports() {
   const [shopName, setShopName] = useState(session?.shop_name || "");
   const [settings, setSettings] = useState<Settings | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [formatPicker, setFormatPicker] = useState<FormatPicker>(null);
   const [search, setSearch] = useState("");
@@ -124,6 +126,7 @@ export default function Reports() {
       ]);
       setPattis(ps || []);
       setBills(vs || []);
+      setLoadError(null);
       setSettings(st);
       setAuctionDrivers(
         (day?.drivers || []).map((d) => ({
@@ -138,17 +141,15 @@ export default function Reports() {
       if (session?.role === "owner") {
         const audit = await api
           .get<PattiAuditLogEntry[]>(`/reports/audit-log?date=${workingDateISO}`)
-          .catch(() => []);
-        setAuditRows(audit || []);
+          .catch(() => null);
+        if (audit) setAuditRows(audit);
       } else {
         setAuditRows(null);
         setMode((m) => (m === "audit" ? "entry" : m));
       }
-    } catch {
-      setPattis([]);
-      setBills([]);
-      setAuctionDrivers([]);
-      setAuditRows(session?.role === "owner" ? [] : null);
+    } catch (e) {
+      // Keep the last successful report. A failed request must not look like an empty day.
+      setLoadError(apiErrorMessage(e, "Unable to load reports"));
     } finally {
       setLoading(false);
     }
@@ -161,6 +162,7 @@ export default function Reports() {
       void load();
     }, [load]),
   );
+  useShopLiveRefresh(true, () => { void load(); });
 
   const merchant = shopName || session?.shop_name || "LEMON MANDI";
   const userName = session?.display_name || session?.username || "";
@@ -508,6 +510,12 @@ export default function Reports() {
         </ScrollView>
       ) : null}
 
+      {loadError ? (
+        <Text style={{ color: colors.error, paddingHorizontal: spacing.lg, paddingBottom: spacing.sm }} testID="reports-load-error">
+          {loadError}{pattis ? " Showing last loaded report." : ""}
+        </Text>
+      ) : null}
+
       {loading && pattis === null && bills === null ? (
         <View style={{ padding: spacing.xxl, alignItems: "center" }}>
           <ActivityIndicator color={colors.brandPrimary} />
@@ -518,6 +526,7 @@ export default function Reports() {
           search={search}
           onSearch={setSearch}
           loading={loading}
+          loadFailed={!!loadError && pattis === null}
           drivers={auctionDrivers}
           onOpen={(id) => router.push({ pathname: "/patti/[id]", params: { id, from: "entry" } })}
         />
@@ -530,7 +539,11 @@ export default function Reports() {
           contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm, paddingBottom: 100 }}
           ListEmptyComponent={
             loading ? null : (
-              <Empty title="No drivers" subtitle="Add lots with drivers for this date." testID="drivers-empty" />
+              loadError && pattis === null ? (
+                <Empty title="Unable to load report" subtitle={loadError} testID="drivers-empty" />
+              ) : (
+                <Empty title="No drivers" subtitle="Add lots with drivers for this date." testID="drivers-empty" />
+              )
             )
           }
           ListHeaderComponent={
@@ -572,7 +585,11 @@ export default function Reports() {
                 <ActivityIndicator color={colors.brandPrimary} />
               </View>
             ) : (
-              <Empty title="No pattis" subtitle="Generate pattis for this date." testID="farmer-empty" />
+              loadError && pattis === null ? (
+                <Empty title="Unable to load report" subtitle={loadError} testID="farmer-empty" />
+              ) : (
+                <Empty title="No pattis" subtitle="Generate pattis for this date." testID="farmer-empty" />
+              )
             )
           }
           ListHeaderComponent={
@@ -620,7 +637,11 @@ export default function Reports() {
           contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm, paddingBottom: 120 }}
           ListEmptyComponent={
             loading ? null : (
-              <Empty title="No vendor bills" subtitle="Post vendor bills for this date." testID="vendor-empty" />
+              loadError && bills === null ? (
+                <Empty title="Unable to load report" subtitle={loadError} testID="vendor-empty" />
+              ) : (
+                <Empty title="No vendor bills" subtitle="Post vendor bills for this date." testID="vendor-empty" />
+              )
             )
           }
           ListHeaderComponent={
@@ -765,6 +786,7 @@ function EntryBook({
   search,
   onSearch,
   loading,
+  loadFailed,
   drivers,
   onOpen,
 }: {
@@ -772,6 +794,7 @@ function EntryBook({
   search: string;
   onSearch: (s: string) => void;
   loading: boolean;
+  loadFailed: boolean;
   drivers: DriverRangeRef[];
   onOpen: (id: string) => void;
 }) {
@@ -793,7 +816,11 @@ function EntryBook({
         contentContainerStyle={{ padding: spacing.lg, gap: spacing.sm, paddingBottom: 100, paddingTop: 0 }}
         ListEmptyComponent={
           loading ? null : (
-            <Empty title="No entries" subtitle="No pattis for this working date." testID="entry-empty" />
+            loadFailed ? (
+              <Empty title="Unable to load entries" subtitle="The report could not be loaded. This is not an empty day." testID="entry-empty" />
+            ) : (
+              <Empty title="No entries" subtitle="No pattis for this working date." testID="entry-empty" />
+            )
           )
         }
         ListHeaderComponent={

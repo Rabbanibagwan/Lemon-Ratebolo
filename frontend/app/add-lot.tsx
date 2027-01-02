@@ -216,6 +216,10 @@ export default function AddLot() {
         ? await api.put<Lot>(`/lots/${id}`, payload)
         : await api.post<Lot>("/lots", payload);
       const pattiId = savedLot?.patti_id || null;
+      if (!isEdit && salesClean.length > 0 && !pattiId) {
+        setError("The lot was not confirmed as a Farmer Patti. Open History and check before saving again.");
+        return;
+      }
       if (effectiveMode !== "save" && pattiId) {
         // Navigate to patti detail with auto-print or auto-share query flag.
         const param = effectiveMode === "print" ? "autoPrint" : "autoShare";

@@ -9,6 +9,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
 import { api, apiErrorMessage, AuctionDay, DriverRange, Patti } from "@/src/api";
+import { useShopLiveRefresh } from "@/src/hooks/use-shop-live-refresh";
 import { useWorkingDate } from "@/src/context/WorkingDateContext";
 import { Button, Empty, Input } from "@/src/components/ui";
 import { colors, font, money, spacing } from "@/src/theme";
@@ -46,7 +47,7 @@ export default function Auction() {
       const ps = await api.get<Patti[]>(`/pattis?date=${encodeURIComponent(dateISO)}&limit=10000`);
       setPattis(ps);
     } catch {
-      // silent
+      // Keep the last successful list. An empty screen would hide saved Pattis.
     } finally {
       setLoading(false);
     }
@@ -77,6 +78,7 @@ export default function Auction() {
       editDriversOpened.current = false;
     };
   }, [load]));
+  useShopLiveRefresh(true, () => { void load(); });
 
   useEffect(() => {
     // Stale / deep-link protection: editDrivers without intentional source never opens setup.

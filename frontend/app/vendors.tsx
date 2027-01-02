@@ -5,6 +5,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
 import { api, PendingVendorBill, VendorBill } from "@/src/api";
+import { useShopLiveRefresh } from "@/src/hooks/use-shop-live-refresh";
 import { colors, font, money, spacing } from "@/src/theme";
 import { Empty } from "@/src/components/ui";
 import { useWorkingDate } from "@/src/context/WorkingDateContext";
@@ -53,6 +54,7 @@ export default function VendorsList() {
     }
     load();
   }, [load, tabParam]));
+  useShopLiveRefresh(true, () => { void load(); });
 
   const filteredPending = useMemo(() => {
     const s = q.trim().toLowerCase();

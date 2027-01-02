@@ -23,6 +23,8 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from passlib.context import CryptContext
 from pydantic import BaseModel, Field
 
+from pymongo.errors import DuplicateKeyError
+
 from driver_ranges import pick_driver as _pick_driver
 from driver_ranges import validate_driver_ranges as _validate_driver_ranges
 
@@ -58,7 +60,10 @@ def _mongo_client_kwargs(url: str) -> dict:
 
 
 client = AsyncIOMotorClient(MONGO_URL, **_mongo_client_kwargs(MONGO_URL))
-db = client[DB_NAME]
+_raw_db = client[DB_NAME]
+from shop_sync import read_shop_revision, wrap_shop_db  # noqa: E402
+
+db = wrap_shop_db(_raw_db)
 
 pwd = CryptContext(schemes=["bcrypt"], deprecated="auto")
 DUMMY_HASH = pwd.hash("dummy-password-never-used")
@@ -94,6 +99,27 @@ async def lifespan(app: FastAPI):
     await db.auction_days.create_index([("shop_id", 1), ("date", 1)], unique=True)
     await db.lots.create_index([("shop_id", 1), ("auction_day_id", 1), ("created_at", 1)])
     await db.lots.create_index([("shop_id", 1), ("date", 1)])
+    await _raw_db.shop_revisions.create_index("shop_id", unique=True)
+    # Concurrent staff saves must not create the same lot serial twice.
+    # Existing duplicates are left unchanged; the index is added only when the data is already unique.
+    try:
+        dup_serial = await db.lots.aggregate([
+            {"$match": {"lot_serial_no": {"$type": "number"}, "auction_day_id": {"$type": "string"}}},
+            {"$group": {"_id": {"s": "$shop_id", "d": "$auction_day_id", "n": "$lot_serial_no"}, "c": {"$sum": 1}}},
+            {"$match": {"c": {"$gt": 1}}},
+            {"$limit": 1},
+        ]).to_list(1)
+        if dup_serial:
+            logger.warning("Startup: duplicate lot serials exist; unique lot index not added")
+        else:
+            await db.lots.create_index(
+                [("shop_id", 1), ("auction_day_id", 1), ("lot_serial_no", 1)],
+                unique=True,
+                name="uniq_lot_serial_per_day",
+                partialFilterExpression={"lot_serial_no": {"$type": "number"}, "auction_day_id": {"$type": "string"}},
+            )
+    except Exception as _e:  # noqa: BLE001
+        logger.warning("Startup: lot serial index skipped: %s", _e)
     # Migration: drop old (unique) index on (shop_id, auction_day_id, farmer_id) if it still exists.
     try:
         idx_info = await db.pattis.index_information()
@@ -918,7 +944,7 @@ async def list_farmers(user=Depends(current_user), q: Optional[str] = None):
 @api.post("/farmers", response_model=FarmerOut, status_code=201)
 async def add_farmer(body: FarmerIn, user=Depends(current_user)):
     doc = {"id": uid(), "shop_id": user["shop_id"], "name": body.name.strip(),
-           "phone": body.phone, "village": body.village, "created_at": utc_now()}
+           "phone": body.phone, "village": body.village, "created_at": utc_now(), "updated_at": utc_now()}
     await db.farmers.insert_one(doc)
     doc.pop("shop_id"); doc.pop("_id", None)
     return FarmerOut(**doc)
@@ -928,7 +954,7 @@ async def add_farmer(body: FarmerIn, user=Depends(current_user)):
 async def update_farmer(farmer_id: str, body: FarmerIn, user=Depends(current_user)):
     d = await db.farmers.find_one_and_update(
         {"id": farmer_id, "shop_id": user["shop_id"]},
-        {"$set": body.model_dump()}, return_document=True,
+        {"$set": {**body.model_dump(), "updated_at": utc_now()}}, return_document=True,
         projection={"_id": 0, "shop_id": 0},
     )
     if not d:
@@ -957,7 +983,7 @@ async def list_vendors(user=Depends(current_user), q: Optional[str] = None):
 async def add_vendor(body: VendorIn, user=Depends(current_user)):
     doc = {"id": uid(), "shop_id": user["shop_id"], "name": body.name.strip(),
            "details": (body.details or "").strip() or None,
-           "phone": body.phone, "created_at": utc_now()}
+           "phone": body.phone, "created_at": utc_now(), "updated_at": utc_now()}
     await db.vendors.insert_one(doc)
     doc.pop("shop_id"); doc.pop("_id", None)
     return VendorOut(**doc)
@@ -967,7 +993,7 @@ async def add_vendor(body: VendorIn, user=Depends(current_user)):
 async def update_vendor(vendor_id: str, body: VendorIn, user=Depends(current_user)):
     d = await db.vendors.find_one_and_update(
         {"id": vendor_id, "shop_id": user["shop_id"]},
-        {"$set": body.model_dump()}, return_document=True,
+        {"$set": {**body.model_dump(), "updated_at": utc_now()}}, return_document=True,
         projection={"_id": 0, "shop_id": 0},
     )
     if not d:
@@ -1504,7 +1530,16 @@ async def create_lot(body: LotIn, user=Depends(current_user)):
         "sales": sales_docs,
         "created_at": utc_now(),
     }
-    await db.lots.insert_one(doc)
+    try:
+        await db.lots.insert_one(doc)
+    except DuplicateKeyError:
+        raise HTTPException(
+            409,
+            {
+                "code": "duplicate_lot",
+                "message": f"Lot serial #{serial} already exists today",
+            },
+        )
     # Auto-generate the 1-Patti-per-Lot patti now that the lot exists.
     patti_id: Optional[str] = None
     patti_no: Optional[int] = None
@@ -1617,10 +1652,19 @@ async def update_lot(lot_id: str, body: LotIn, user=Depends(owner_only)):
         "bhada_manual": bhada_manual,
         "sales": sales_docs,
     }
-    d = await db.lots.find_one_and_update(
-        {"id": lot_id, "shop_id": user["shop_id"]},
-        {"$set": update}, return_document=True, projection={"_id": 0},
-    )
+    try:
+        d = await db.lots.find_one_and_update(
+            {"id": lot_id, "shop_id": user["shop_id"]},
+            {"$set": update}, return_document=True, projection={"_id": 0},
+        )
+    except DuplicateKeyError:
+        raise HTTPException(
+            409,
+            {
+                "code": "duplicate_lot",
+                "message": f"Lot serial #{serial} already exists today",
+            },
+        )
     if not d:
         raise HTTPException(404, "Lot not found")
     # Refresh the patti for this lot.
@@ -2442,6 +2486,12 @@ async def _dashboard_patti_agg(shop_id: str, day: str) -> dict:
     return agg[0] if agg else {"pattis": 0, "bags": 0, "payout": 0.0, "gross": 0.0, "pending": 0}
 
 
+@api.get("/sync/revision")
+async def sync_revision(user=Depends(current_user)):
+    """One shop-counter read. Merchant and staff of the same shop share it."""
+    return {"shop_id": user["shop_id"], "revision": await read_shop_revision(_raw_db, user["shop_id"])}
+
+
 @api.get("/dashboard", response_model=DashboardOut)
 async def dashboard(user=Depends(current_user), date: Optional[str] = None):
     if date and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date.strip()):
@@ -3076,6 +3126,7 @@ async def create_vendor_bill(body: VendorBillIn, user=Depends(current_user)):
         "notes": body.notes,
         "deleted": False,
         "created_at": utc_now(),
+        "updated_at": utc_now(),
         "audit_log": [{"at": utc_now(), "by": user["display_name"], "role": user["role"], "action": "create"}],
     }
     await db.vendor_bills.insert_one(doc)

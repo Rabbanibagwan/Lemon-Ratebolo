@@ -9,6 +9,7 @@ import { useAuth } from "@/src/context/AuthContext";
 import { useWorkingDate } from "@/src/context/WorkingDateContext";
 import { storage } from "@/src/utils/storage";
 import { dashboardCacheKey, isDashboardPayload } from "@/src/utils/dashboard-data";
+import { useShopLiveRefresh } from "@/src/hooks/use-shop-live-refresh";
 import { colors, font, money, spacing } from "@/src/theme";
 import { DatePickerModal } from "@/src/components/DatePickerModal";
 
@@ -102,14 +103,14 @@ export default function Home() {
     return false;
   }, [shopId, isOwner]);
 
-  const load = useCallback(async (iso?: string) => {
+  const load = useCallback(async (iso?: string, quiet = false) => {
     const day = iso || workingDateISO;
     const gen = ++loadGen.current;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     try {
-      setLoading(true);
+      if (!quiet) setLoading(true);
       setLoadError(null);
       await applyCache(day, gen);
       if (gen !== loadGen.current) return;
@@ -168,7 +169,7 @@ export default function Home() {
         setData(null);
       }
     } finally {
-      if (gen === loadGen.current) setLoading(false);
+      if (!quiet && gen === loadGen.current) setLoading(false);
     }
   }, [workingDateISO, session?.role, shopId, applyCache]);
 
@@ -180,6 +181,8 @@ export default function Home() {
       setLoading(false);
     };
   }, [load, shopId]));
+
+  useShopLiveRefresh(!!shopId, () => { void load(undefined, true); });
 
   const onApplyDate = (d: Date | null) => {
     setShowPicker(false);
@@ -231,6 +234,9 @@ export default function Home() {
           <Text style={styles.loadNote} testID="dashboard-stale">
             Showing last loaded figures for {dataDate}. Pull to refresh.
           </Text>
+        ) : null}
+        {!stale && data && dataDate === workingDateISO ? (
+          <Text style={styles.loadNote} testID="dashboard-live">Figures update automatically while this screen is open.</Text>
         ) : null}
 
         <View style={styles.kpiGrid}>

@@ -5,6 +5,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
 import { api, LedgerAccountType, LedgerParty } from "@/src/api";
+import { useShopLiveRefresh } from "@/src/hooks/use-shop-live-refresh";
 import { colors, font, money, spacing } from "@/src/theme";
 import { Empty } from "@/src/components/ui";
 import { useWorkingDate } from "@/src/context/WorkingDateContext";
@@ -28,7 +29,6 @@ export default function AccountLedgerHome() {
       );
       setRows(data);
     } catch (e) {
-      setRows([]);
       console.warn("Ledger parties failed", e);
     } finally {
       setLoading(false);
@@ -36,6 +36,7 @@ export default function AccountLedgerHome() {
   }, [tab, workingDateISO, q]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  useShopLiveRefresh(true, () => { void load(); });
 
   return (
     <SafeAreaView style={styles.root} edges={["top"]}>

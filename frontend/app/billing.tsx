@@ -21,6 +21,7 @@ import {
   FreeBagAllocation,
   MerchantNotification,
 } from "@/src/api";
+import { useShopLiveRefresh } from "@/src/hooks/use-shop-live-refresh";
 import { useAuth } from "@/src/context/AuthContext";
 import { Button, Input } from "@/src/components/ui";
 import { colors, font, money, spacing } from "@/src/theme";
@@ -139,6 +140,7 @@ export default function BillingScreen() {
       load();
     }, [isOwner, load, router, params.tab]),
   );
+  useShopLiveRefresh(isOwner, () => { void load(); });
 
   const openClaimConfirm = (alloc: FreeBagAllocation) => {
     if ((alloc.status !== "PENDING" && alloc.status !== "AVAILABLE") || claimingId) return;

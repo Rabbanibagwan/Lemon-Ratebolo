@@ -8,6 +8,7 @@ import { useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
 import { api, Farmer, Vendor } from "@/src/api";
+import { useShopLiveRefresh } from "@/src/hooks/use-shop-live-refresh";
 import { KeyboardFormAvoid } from "@/src/components/KeyboardForm";
 import { Button, Empty, Input } from "@/src/components/ui";
 import { colors, font, spacing } from "@/src/theme";
@@ -73,6 +74,7 @@ export default function Directory() {
   }, []);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  useShopLiveRefresh(true, () => { void load(); });
 
   const openAdd = (kind: Tab) => {
     setModal({ kind });
