@@ -28,6 +28,7 @@ const auction = read("app/(tabs)/auction.tsx");
 const lot = read("app/add-lot.tsx");
 
 check("sync revision is shop scoped", backend.includes('@api.get("/sync/revision")') && backend.includes('user["shop_id"]'));
+check("revision read is one shop counter lookup", backend.includes("read_shop_revision(_raw_db, user[\"shop_id\"])") && !backend.includes("_SYNC_STAMPS"));
 check("staff token resolves parent shop", backend.includes('staff = await db.staff.find_one({"id": user_id, "shop_id": shop_id, "active": True}'));
 check("lot and patti writes use shop_id", backend.includes('"shop_id": user["shop_id"]') && backend.includes('"created_by_user_id": created_by_user_id'));
 check("duplicate lot serial is rejected", backend.includes("uniq_lot_serial_per_day") && backend.includes("except DuplicateKeyError"));

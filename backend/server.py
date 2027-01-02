@@ -60,7 +60,10 @@ def _mongo_client_kwargs(url: str) -> dict:
 
 
 client = AsyncIOMotorClient(MONGO_URL, **_mongo_client_kwargs(MONGO_URL))
-db = client[DB_NAME]
+_raw_db = client[DB_NAME]
+from shop_sync import read_shop_revision, wrap_shop_db  # noqa: E402
+
+db = wrap_shop_db(_raw_db)
 
 pwd = CryptContext(schemes=["bcrypt"], deprecated="auto")
 DUMMY_HASH = pwd.hash("dummy-password-never-used")
@@ -96,6 +99,7 @@ async def lifespan(app: FastAPI):
     await db.auction_days.create_index([("shop_id", 1), ("date", 1)], unique=True)
     await db.lots.create_index([("shop_id", 1), ("auction_day_id", 1), ("created_at", 1)])
     await db.lots.create_index([("shop_id", 1), ("date", 1)])
+    await _raw_db.shop_revisions.create_index("shop_id", unique=True)
     # Concurrent staff saves must not create the same lot serial twice.
     # Existing duplicates are left unchanged; the index is added only when the data is already unique.
     try:
@@ -2482,34 +2486,10 @@ async def _dashboard_patti_agg(shop_id: str, day: str) -> dict:
     return agg[0] if agg else {"pattis": 0, "bags": 0, "payout": 0.0, "gross": 0.0, "pending": 0}
 
 
-_SYNC_STAMPS = (
-    ("lots", "created_at"),
-    ("pattis", "updated_at"),
-    ("vendor_bills", "updated_at"),
-    ("vendor_payments", "created_at"),
-    ("account_ledger", "updated_at"),
-    ("farmers", "updated_at"),
-    ("vendors", "updated_at"),
-    ("auction_days", "updated_at"),
-    ("bag_usage", "at"),
-    ("cash_book_entries", "updated_at"),
-)
-async def _shop_revision(shop_id: str) -> str:
-    async def stamp(name: str, field: str) -> str:
-        query = {"shop_id": shop_id}
-        count = await db[name].count_documents(query)
-        latest = await db[name].find(query, {"_id": 0, field: 1}).sort(field, -1).limit(1).to_list(1)
-        value = latest[0].get(field) if latest else ""
-        return f"{name}:{count}:{value}"
-
-    parts = await asyncio.gather(*(stamp(name, field) for name, field in _SYNC_STAMPS))
-    return "|".join(parts)
-
-
 @api.get("/sync/revision")
 async def sync_revision(user=Depends(current_user)):
-    """Cheap shop-level change marker. Merchant and staff of the same shop share it."""
-    return {"shop_id": user["shop_id"], "revision": await _shop_revision(user["shop_id"])}
+    """One shop-counter read. Merchant and staff of the same shop share it."""
+    return {"shop_id": user["shop_id"], "revision": await read_shop_revision(_raw_db, user["shop_id"])}
 
 
 @api.get("/dashboard", response_model=DashboardOut)

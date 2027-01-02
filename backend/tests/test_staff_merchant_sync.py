@@ -74,8 +74,23 @@ def main() -> None:
     assert staff_a["id"] != shop_id
     assert staff_a["shop_id"] == shop_id
 
+    status, rev_signed = req("GET", "/sync/revision", owner_token)
+    assert status == 200 and str(rev_signed["revision"]).isdigit(), rev_signed
+    # Historical shops have no counter yet. A missing counter must read as 0.
+    mongo = pymongo.MongoClient("mongodb://127.0.0.1:27017").lemon_local
+    mongo.shop_revisions.delete_one({"shop_id": shop_id})
+    status, rev_empty = req("GET", "/sync/revision", owner_token)
+    assert status == 200 and rev_empty["revision"] == "0", rev_empty
+    status, other_empty = req("GET", "/sync/revision", other["access_token"])
+    assert status == 200 and other_empty["shop_id"] != shop_id
     status, farmer = req("POST", "/farmers", staff_a["access_token"], {"name": "Farmer Sync", "village": "Yard"})
     assert status == 201, farmer
+    status, rev_farmer = req("GET", "/sync/revision", owner_token)
+    assert int(rev_farmer["revision"]) > int(rev_empty["revision"]), rev_farmer
+    status, renamed = req("PUT", f"/farmers/{farmer['id']}", staff_b["access_token"], {"name": "Farmer Sync", "village": "Yard 2"})
+    assert status == 200, renamed
+    status, rev_edit = req("GET", "/sync/revision", staff_a["access_token"])
+    assert int(rev_edit["revision"]) > int(rev_farmer["revision"]), rev_edit
     status, vendor = req("POST", "/vendors", staff_a["access_token"], {"name": "Vendor Sync", "details": "Buyer"})
     assert status == 201, vendor
 
@@ -96,6 +111,9 @@ def main() -> None:
     status, rev_before = req("GET", "/sync/revision", owner_token)
     assert status == 200, rev_before
     assert rev_before["shop_id"] == shop_id
+    assert str(rev_before["revision"]).isdigit(), rev_before
+    status, staff_rev = req("GET", "/sync/revision", staff_a["access_token"])
+    assert status == 200 and staff_rev["revision"] == rev_before["revision"]
 
     t0 = time.time()
     status, lot = req("POST", "/lots", staff_a["access_token"], lot_body(day["id"], 1))
@@ -160,8 +178,42 @@ def main() -> None:
     codes = sorted(code for code, _ in race)
     assert codes == [201, 409], race
 
+    status, rev_before_concurrent = req("GET", "/sync/revision", owner_token)
+    concurrent = []
+
+    def add_farmer(token: str, name: str):
+        concurrent.append(req("POST", "/farmers", token, {"name": name, "village": "Yard"}))
+
+    farmers_race = [
+        threading.Thread(target=add_farmer, args=(staff_a["access_token"], "Concurrent A")),
+        threading.Thread(target=add_farmer, args=(staff_b["access_token"], "Concurrent B")),
+        threading.Thread(target=add_farmer, args=(owner_token, "Concurrent Owner")),
+    ]
+    for thread in farmers_race:
+        thread.start()
+    for thread in farmers_race:
+        thread.join()
+    assert sorted(code for code, _ in concurrent) == [201, 201, 201], concurrent
+    status, rev_after_concurrent = req("GET", "/sync/revision", owner_token)
+    assert int(rev_after_concurrent["revision"]) >= int(rev_before_concurrent["revision"]) + 3, (
+        rev_before_concurrent, rev_after_concurrent,
+    )
+
+    status, rev_before_dup = req("GET", "/sync/revision", owner_token)
     status, dup = req("POST", "/lots", staff_a["access_token"], lot_body(day["id"], 1))
     assert status == 409, dup
+    status, rev_after_dup = req("GET", "/sync/revision", owner_token)
+    assert rev_after_dup["revision"] == rev_before_dup["revision"], (rev_before_dup, rev_after_dup)
+    status, bad = req("POST", "/lots", staff_a["access_token"], {
+        "auction_day_id": day["id"],
+        "lot_serial_no": 40,
+        "total_bags": 2,
+        "farmer_id": farmer["id"],
+        "sales": [{"vendor_id": "missing-vendor", "bags": 2, "rate_per_bag": 100}],
+    })
+    assert status == 400, bad
+    status, rev_after_bad = req("GET", "/sync/revision", owner_token)
+    assert rev_after_bad["revision"] == rev_before_dup["revision"], rev_after_bad
 
     status, dash = req("GET", f"/dashboard?date={DAY}", owner_token)
     status, pattis = req("GET", f"/pattis?date={DAY}&limit=10000", owner_token)
@@ -206,6 +258,7 @@ def main() -> None:
         owner_token,
     )
     assert status == 200, owner_ledger
+    status, rev_before_pay = req("GET", "/sync/revision", owner_token)
     status, pay = req("POST", "/vendor-payments", staff_b["access_token"], {
         "vendor_id": vendor["id"],
         "date": DAY,
@@ -213,6 +266,25 @@ def main() -> None:
         "mode": "cash",
     })
     assert status == 201, pay
+    status, rev_after_pay = req("GET", "/sync/revision", staff_a["access_token"])
+    assert int(rev_after_pay["revision"]) > int(rev_before_pay["revision"]), (rev_before_pay, rev_after_pay)
+    status, rev_before_cash = req("GET", "/sync/revision", owner_token)
+    status, cash = req("POST", "/cash-book/entries", owner_token, {
+        "side": "CREDIT",
+        "amount": 10,
+        "description": "Sync cash",
+        "date": DAY,
+    })
+    assert status == 201, cash
+    status, rev_after_cash = req("GET", "/sync/revision", owner_token)
+    assert int(rev_after_cash["revision"]) > int(rev_before_cash["revision"]), (rev_before_cash, rev_after_cash)
+    status, extra = req("POST", "/farmers", owner_token, {"name": "Farmer Delete Sync", "village": "Yard"})
+    assert status == 201, extra
+    status, rev_before_del = req("GET", "/sync/revision", owner_token)
+    status, farmer_del = req("DELETE", f"/farmers/{extra['id']}", staff_b["access_token"])
+    assert status == 204, farmer_del
+    status, rev_after_del = req("GET", "/sync/revision", staff_a["access_token"])
+    assert int(rev_after_del["revision"]) > int(rev_before_del["revision"]), (rev_before_del, rev_after_del)
     status, vendor_dash = req("GET", f"/vendors/{vendor['id']}/dashboard", owner_token)
     assert status == 200, vendor_dash
     status, staff_vendor = req("GET", f"/vendors/{vendor['id']}/dashboard", staff_a["access_token"])
