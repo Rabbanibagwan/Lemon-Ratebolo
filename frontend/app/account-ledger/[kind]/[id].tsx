@@ -7,6 +7,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
 import { api, LedgerAccountType, LedgerDetail, Settings } from "@/src/api";
+import { useShopLiveRefresh } from "@/src/hooks/use-shop-live-refresh";
 import { routeParam } from "@/src/utils/route-params";
 import { colors, font, money, spacing } from "@/src/theme";
 import { useWorkingDate } from "@/src/context/WorkingDateContext";
@@ -38,7 +39,6 @@ export default function LedgerDetailScreen() {
       );
       setData(d);
     } catch (e) {
-      setData(null);
       console.warn("Ledger detail failed", e);
     } finally {
       setLoading(false);
@@ -46,6 +46,7 @@ export default function LedgerDetailScreen() {
   }, [accountType, id, workingDateISO]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  useShopLiveRefresh(true, () => { void load(); });
 
   const share = async () => {
     if (!data) return;

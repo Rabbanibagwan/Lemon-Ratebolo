@@ -7,7 +7,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
-import { api, Patti, ShopProfile } from "@/src/api";
+import { api, apiErrorMessage, Patti, ShopProfile } from "@/src/api";
+import { useShopLiveRefresh } from "@/src/hooks/use-shop-live-refresh";
 import { useAuth } from "@/src/context/AuthContext";
 import { useWorkingDate } from "@/src/context/WorkingDateContext";
 import { Empty } from "@/src/components/ui";
@@ -26,6 +27,7 @@ export default function History() {
 
   const [items, setItems] = useState<Patti[] | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [q, setQ] = useState("");
 
   const [dateFilter, setDateFilter] = useState<Date | null>(workingDate); // default = working date
@@ -39,8 +41,10 @@ export default function History() {
       const qs = dt ? `?date=${encodeURIComponent(toISODate(dt))}&limit=10000` : "";
       const d = await api.get<Patti[]>(`/pattis${qs}`);
       setItems(d);
-    } catch {
-      setItems([]);
+      setLoadError(null);
+    } catch (e) {
+      // A failed request must not look like an empty day.
+      setLoadError(apiErrorMessage(e, "Unable to load Pattis"));
     } finally {
       setLoading(false);
     }
@@ -54,6 +58,7 @@ export default function History() {
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [workingDateISO]),
   );
+  useShopLiveRefresh(true, () => { void load(); });
 
   const filtered = useMemo(() => {
     if (!items) return [];
@@ -146,6 +151,12 @@ export default function History() {
         </Pressable>
       </View>
 
+      {loadError ? (
+        <Text style={{ color: colors.error, paddingHorizontal: 16, paddingBottom: 8 }} testID="history-load-error">
+          {loadError}{items ? " Showing last loaded Pattis." : ""}
+        </Text>
+      ) : null}
+
       <View style={styles.filterRow}>
         <Pressable style={styles.dateChip} onPress={() => setShowPicker(true)} testID="history-date-filter">
           <Ionicons name="calendar-outline" size={14} color={colors.onSurface} />
@@ -220,8 +231,8 @@ export default function History() {
         ListEmptyComponent={
           loading ? null : (
             <Empty
-              title={dateFilter ? "No Pattis on this date" : "No Pattis yet"}
-              subtitle={dateFilter ? "Try clearing the date filter." : "Add lots via Create Action Diary."}
+              title={loadError && !items ? "Unable to load Pattis" : dateFilter ? "No Pattis on this date" : "No Pattis yet"}
+              subtitle={loadError && !items ? loadError : dateFilter ? "Try clearing the date filter." : "Add lots via Create Action Diary."}
               testID="history-empty"
             />
           )

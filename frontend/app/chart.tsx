@@ -20,6 +20,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
 import { api, Lot, Settings, ShopProfile } from "@/src/api";
+import { useShopLiveRefresh } from "@/src/hooks/use-shop-live-refresh";
 import { useAuth } from "@/src/context/AuthContext";
 import { useWorkingDate } from "@/src/context/WorkingDateContext";
 import { DatePickerModal } from "@/src/components/DatePickerModal";
@@ -71,6 +72,7 @@ export default function VendorPurchaseChartScreen() {
       load();
     }, [load]),
   );
+  useShopLiveRefresh(true, () => { void load(); });
 
   const chart = useMemo(
     () => filterVendorPurchaseChart(buildVendorPurchaseChart(lots, workingDateISO), q),

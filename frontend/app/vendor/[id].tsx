@@ -5,6 +5,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
 import { api, VendorBill, VendorDashboard, VendorPayment } from "@/src/api";
+import { useShopLiveRefresh } from "@/src/hooks/use-shop-live-refresh";
 import { colors, font, money, spacing } from "@/src/theme";
 import { Empty } from "@/src/components/ui";
 
@@ -36,6 +37,7 @@ export default function VendorDetail() {
   }, [id]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  useShopLiveRefresh(!!id, () => { void load(); });
 
   const filteredBills = useMemo(() => {
     const s = q.trim().toLowerCase();

@@ -15,6 +15,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
 import { DatePickerModal } from "@/src/components/DatePickerModal";
+import { useShopLiveRefresh } from "@/src/hooks/use-shop-live-refresh";
 import { useAuth } from "@/src/context/AuthContext";
 import { useWorkingDate } from "@/src/context/WorkingDateContext";
 import { colors, font, money, spacing } from "@/src/theme";
@@ -149,6 +150,7 @@ export default function CashBookScreen() {
       void load({ soft: true });
     }, [isOwner, load]),
   );
+  useShopLiveRefresh(isOwner, () => { void load({ soft: true }); });
 
   if (!isOwner) {
     return (
